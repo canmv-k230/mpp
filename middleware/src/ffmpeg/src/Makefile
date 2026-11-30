@@ -27,6 +27,8 @@ else
 # CanMV's final link also uses --gc-sections for these static libraries.
 SDK_FFMPEG_OPT ?= -Os
 CFLAGS := $(filter-out -O%,$(CFLAGS)) $(SDK_FFMPEG_OPT) -ffunction-sections -fdata-sections
+# Keep filenames in assertions relative to the FFmpeg source tree.
+CPPFLAGS += -fmacro-prefix-map=$(SRC_PATH)/=
 LDFLAGS += -Wl,--gc-sections
 
 vpath %.c    $(SRC_PATH)
