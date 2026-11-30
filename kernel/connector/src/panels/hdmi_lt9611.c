@@ -140,6 +140,16 @@ static void lt9611_reset(k_s32 lt9611_reset_pin)
         return;
     }
 
+#if defined(CONFIG_MPP_DSI_LCD_RESET_PIN)
+    /* Release the active-low LCD reset before handing DSI over to HDMI. */
+    const k_s32 lcd_reset_pin = CONFIG_MPP_DSI_LCD_RESET_PIN;
+
+    if (lcd_reset_pin >= 0 && lcd_reset_pin != lt9611_reset_pin) {
+        kd_pin_mode(lcd_reset_pin, GPIO_DM_OUTPUT);
+        kd_pin_write(lcd_reset_pin, GPIO_PV_HIGH);
+    }
+#endif
+
     kd_pin_mode(lt9611_reset_pin, GPIO_DM_OUTPUT);
     kd_pin_write(lt9611_reset_pin, GPIO_PV_LOW);
     rt_thread_mdelay(100);
