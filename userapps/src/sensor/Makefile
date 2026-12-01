@@ -94,7 +94,7 @@ ifeq ($(CONFIG_MPP_ISP_CONFIG_INSTALL_BIN),y)
 		echo "Run make -C $(SDK_RTSMART_SRC_DIR)/mpp/userapps/src/vicap/gen_isp_config_bin all, or install the prebuilt tool."; \
 		exit 1; \
 	fi; \
-	echo "Generate binary ISP configs in $(ISP_CONFIG_OUT_DIR)/"; \
+	echo "Generate LZ4 ISP configs in $(ISP_CONFIG_OUT_DIR)/"; \
 	$(GEN_ISP_CONFIG_BIN) $(ISP_CONFIG_SRC_DIR) $(ISP_CONFIG_OUT_DIR) $(ISP_CONFIG_DATABASES)
 endif
 ifeq ($(CONFIG_MPP_ISP_CONFIG_INSTALL_JSON_XML),y)

@@ -89,13 +89,117 @@
 
 /* Input clock: on-module 37.125 MHz crystal (measured on board) */
 #define IMX415_INCLK_RATE 37125000
-#define IMX415_POWER_DELAY_MS CANMV_SENSOR_POWER_RESET_DELAY_MS
-#define IMX415_POWER_STABLE_DELAY_MS CANMV_SENSOR_POWER_STABLE_DELAY_MS
+/* Datasheet power-on: XCLR low >= 500 ns, then >= 20 us before I2C.
+ * This platform's delay quantum is 1 ms, so both waits use that. */
+#define IMX415_XCLR_LOW_MS      1
+#define IMX415_XCLR_TO_I2C_MS   1
 
 #define IMX415_NUM_DATA_LANES 4
 
+/*
+ * DOL 2-frame (HDR2). Registers and limits come from the Rockchip imx415
+ * driver; the Sony datasheet leaves them out.
+ *   long  = FSC - SHR0, SHR0 even, RHS1 + 9 <= SHR0 <= FSC - 8
+ *   short = RHS1 - SHR1, SHR1 odd and >= 9, RHS1 = 4n + 1,
+ *           SHR1 + 8 <= RHS1 < 2 * BRL
+ * RHS1 may also rise by at most FSC - 2 * BRL - 2 per frame; with FSC 4500
+ * and binning BRL 1115 that bound is negative, so it never applies here.
+ */
+#define IMX415_REG_SHR1_L 0x3054
+#define IMX415_REG_SHR1_M 0x3055
+#define IMX415_REG_SHR1_H 0x3056
+#define IMX415_REG_RHS1_L 0x3060
+#define IMX415_REG_RHS1_M 0x3061
+#define IMX415_REG_RHS1_H 0x3062
+#define IMX415_REG_AGAIN_SEF1_L 0x3092
+#define IMX415_REG_AGAIN_SEF1_H 0x3093
+
+#define IMX415_HDR_FSC 4500 /* 2 * VMAX(2250) */
+#define IMX415_HDR_BRL_BINNING 1115
+#define IMX415_HDR_SHR0_MAX_GAP 8 /* SHR0 <= FSC - 8 */
+#define IMX415_HDR_SHR0_RHS1_GAP 9 /* SHR0 >= RHS1 + 9 */
+#define IMX415_HDR_SHR1_MIN 9
+#define IMX415_HDR_SEF_MIN 8 /* RHS1 >= SHR1 + 8 */
+#define IMX415_HDR_RHS1_MIN 21 /* SHR1_MIN + SEF_MIN rounded up to 4n + 1 */
+#define IMX415_HDR_RHS1_MAX 2229 /* largest 4n + 1 below 2 * BRL */
+#define IMX415_HDR_LEF_MIN IMX415_HDR_SHR0_MAX_GAP
+/* The K230 HDR interface drops frames whose L and S valid periods overlap,
+ * so RHS1 stays at its maximum: the short frame is read out only after the
+ * long one, and the long exposure has to fit in FSC - RHS1. */
+#define IMX415_HDR_LEF_MAX (IMX415_HDR_FSC - IMX415_HDR_RHS1_MAX - IMX415_HDR_SHR0_RHS1_GAP)
+#define IMX415_HDR_SEF_MAX (IMX415_HDR_RHS1_MAX - IMX415_HDR_SHR1_MIN)
+/* HDR line period = HMAX(550) / 74.25 MHz */
+#define IMX415_HDR_LINE_TIME 0.0000074074f
+
 /* include sensor register configure */
 #include "sensor_reg_table.c"
+
+static k_sensor_ae_info imx415_hdr2_ae_info = {
+    .frame_length = IMX415_HDR_FSC,
+    .cur_frame_length = IMX415_HDR_FSC,
+    .one_line_exp_time = IMX415_HDR_LINE_TIME,
+    .gain_accuracy = 1024,
+    .min_gain = 1.0,
+    .max_gain = 100.0,
+    .int_time_delay_frame = 2,
+    .gain_delay_frame = 2,
+    .color_type = SENSOR_COLOR,
+    /* both exposures must be an even number of lines */
+    .integration_time_increment = IMX415_HDR_LINE_TIME * 2,
+    .gain_increment = IMX415_AGAIN_STEP,
+
+    /* the ISP's HDR AE reads index 0 from the long fields, index 1 from the
+     * plain ones; vs mirrors the short exposure */
+    .max_long_integraion_line = IMX415_HDR_LEF_MAX,
+    .min_long_integraion_line = IMX415_HDR_LEF_MIN,
+    .max_integraion_line = IMX415_HDR_SEF_MAX,
+    .min_integraion_line = IMX415_HDR_SEF_MIN,
+    .max_vs_integraion_line = IMX415_HDR_SEF_MAX,
+    .min_vs_integraion_line = IMX415_HDR_SEF_MIN,
+
+    .max_long_integraion_time = IMX415_HDR_LINE_TIME * IMX415_HDR_LEF_MAX,
+    .min_long_integraion_time = IMX415_HDR_LINE_TIME * IMX415_HDR_LEF_MIN,
+    .max_integraion_time = IMX415_HDR_LINE_TIME * IMX415_HDR_SEF_MAX,
+    .min_integraion_time = IMX415_HDR_LINE_TIME * IMX415_HDR_SEF_MIN,
+    .max_vs_integraion_time = IMX415_HDR_LINE_TIME * IMX415_HDR_SEF_MAX,
+    .min_vs_integraion_time = IMX415_HDR_LINE_TIME * IMX415_HDR_SEF_MIN,
+
+    .a_long_gain.min = 1.0,
+    .a_long_gain.max = 100.0,
+    .a_long_gain.step = IMX415_AGAIN_STEP,
+    .a_gain.min = 1.0,
+    .a_gain.max = 100.0,
+    .a_gain.step = IMX415_AGAIN_STEP,
+    .a_vs_gain.min = 1.0,
+    .a_vs_gain.max = 100.0,
+    .a_vs_gain.step = IMX415_AGAIN_STEP,
+    .d_long_gain.max = 1.0,
+    .d_long_gain.min = 1.0,
+    .d_long_gain.step = 1.0f,
+    .d_gain.max = 1.0,
+    .d_gain.min = 1.0,
+    .d_gain.step = 1.0f,
+    .d_vs_gain.max = 1.0,
+    .d_vs_gain.min = 1.0,
+    .d_vs_gain.step = 1.0f,
+    .cur_fps = 30,
+};
+
+/* k_sensor_mode only tracks one exposure and gain; keep the DOL pair here */
+struct imx415_hdr_state {
+    k_u32 shr0;
+    k_u32 shr1;
+    k_u32 rhs1;
+    k_u32 lef_again;
+    k_u32 sef_again;
+};
+
+static struct imx415_hdr_state g_imx415_hdr[3];
+
+static struct imx415_hdr_state *imx415_hdr_state(struct sensor_driver_dev *dev)
+{
+    return &g_imx415_hdr[(dev - g_sensor_drv) % 3];
+}
 
 #if defined (CONFIG_MPP_ENABLE_CSI_DEV_0)
     #include "sensor_csi0_mode_list.c"
@@ -157,7 +261,7 @@ static k_s32 _sensor_read_chip_id_r(struct sensor_driver_dev *dev, k_u32 *chip_i
 }
 
 /* Sensor functions **********************************************************/
-static int _sensor_power_state_set(struct sensor_driver_dev *dev, k_s32 on, k_u32 delay)
+static int _sensor_power_state_set(struct sensor_driver_dev *dev, k_s32 on)
 {
     const k_s32 pwd_gpio = dev->pwd_gpio;
     const k_s32 reset_gpio = dev->reset_gpio;
@@ -176,12 +280,11 @@ static int _sensor_power_state_set(struct sensor_driver_dev *dev, k_s32 on, k_u3
     kd_pin_mode(reset_gpio, GPIO_DM_OUTPUT);
 
     if (on) {
-        kd_pin_write(reset_gpio, GPIO_PV_HIGH);
-        rt_thread_mdelay(delay);
+        /* XCLR low holds system clear, then high. I2C follows the second wait. */
         kd_pin_write(reset_gpio, GPIO_PV_LOW);
-        rt_thread_mdelay(delay);
+        rt_thread_mdelay(IMX415_XCLR_LOW_MS);
         kd_pin_write(reset_gpio, GPIO_PV_HIGH);
-        rt_thread_mdelay(IMX415_POWER_STABLE_DELAY_MS);
+        rt_thread_mdelay(IMX415_XCLR_TO_I2C_MS);
     } else {
         kd_pin_write(reset_gpio, GPIO_PV_LOW);
     }
@@ -202,7 +305,7 @@ static k_s32 sensor_power_impl(void *ctx, k_s32 on)
             return 0;
         }
 
-        ret = _sensor_power_state_set(dev, K_TRUE, IMX415_POWER_DELAY_MS);
+        ret = _sensor_power_state_set(dev, K_TRUE);
         if (!ret) {
             dev->power_flag = K_TRUE;
             dev->init_flag = K_TRUE;
@@ -211,7 +314,7 @@ static k_s32 sensor_power_impl(void *ctx, k_s32 on)
     }
 
     if (dev->power_flag) {
-        ret |= _sensor_power_state_set(dev, K_FALSE, IMX415_POWER_DELAY_MS);
+        ret |= _sensor_power_state_set(dev, K_FALSE);
     }
 
     dev->power_flag = K_FALSE;
@@ -219,6 +322,217 @@ static k_s32 sensor_power_impl(void *ctx, k_s32 on)
     dev->mode_init_flag = K_FALSE;
 
     return ret;
+}
+
+/* Datasheet sequential write: one 16-bit address, then data bytes.
+ * The sensor increments the address after each byte. */
+#define IMX415_I2C_BURST_MAX 32
+
+static k_s32 imx415_reg_list_write(k_sensor_i2c_info *i2c_info, const k_sensor_reg *reg_list)
+{
+    k_u32 i = 0;
+
+    if (!i2c_info || !reg_list)
+        return -1;
+
+    while (reg_list[i].addr != REG_NULL) {
+        struct rt_i2c_msg msg;
+        k_u8 buf[2 + IMX415_I2C_BURST_MAX];
+        k_u16 start = reg_list[i].addr;
+        k_u32 n = 0;
+
+        buf[0] = (k_u8)(start >> 8);
+        buf[1] = (k_u8)(start & 0xff);
+        while (reg_list[i].addr != REG_NULL && n < IMX415_I2C_BURST_MAX) {
+            if (n > 0 && reg_list[i].addr != (k_u16)(start + n))
+                break;
+            buf[2 + n] = (k_u8)(reg_list[i].val & 0xff);
+            n++;
+            i++;
+        }
+
+        msg.addr = i2c_info->slave_addr;
+        msg.flags = RT_I2C_WR;
+        msg.buf = buf;
+        msg.len = 2 + n;
+        if (rt_i2c_transfer(i2c_info->i2c_bus, &msg, 1) != 1) {
+            pr_err("%s err, [0x%04x] len %u\n", __func__, start, n);
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+static k_u32 imx415_gain_to_reg(float gain)
+{
+    k_u32 reg;
+
+    if (gain < 1.0f)
+        gain = 1.0f;
+    reg = (k_u32)(((20.0f * log10f(gain)) / 0.3f) + 0.5f);
+    if (reg > IMX415_AGAIN_REG_MAX)
+        reg = IMX415_AGAIN_REG_MAX;
+
+    return reg;
+}
+
+static float imx415_reg_to_gain(k_u32 reg)
+{
+    return powf(10.0f, ((float)reg * 0.3f) / 20.0f);
+}
+
+static k_s32 imx415_read_reg24(struct sensor_driver_dev *dev, k_u16 reg_l, k_u32 *val)
+{
+    k_s32 ret;
+    k_u16 l = 0, m = 0, h = 0;
+
+    ret = sensor_reg_read(&dev->i2c_info, reg_l, &l);
+    ret |= sensor_reg_read(&dev->i2c_info, reg_l + 1, &m);
+    ret |= sensor_reg_read(&dev->i2c_info, reg_l + 2, &h);
+    *val = ((h & 0x0f) << 16) | ((m & 0xff) << 8) | (l & 0xff);
+
+    return ret;
+}
+
+static k_s32 imx415_write_reg24(struct sensor_driver_dev *dev, k_u16 reg_l, k_u32 val)
+{
+    k_s32 ret;
+
+    ret = sensor_reg_write(&dev->i2c_info, reg_l, val & 0xff);
+    ret |= sensor_reg_write(&dev->i2c_info, reg_l + 1, (val >> 8) & 0xff);
+    ret |= sensor_reg_write(&dev->i2c_info, reg_l + 2, (val >> 16) & 0x0f);
+
+    return ret;
+}
+
+static void imx415_hdr_update_exposure_info(k_sensor_mode *mode, const struct imx415_hdr_state *st)
+{
+    float lef = (float)(IMX415_HDR_FSC - st->shr0) * mode->ae_info.one_line_exp_time;
+    float sef = (float)(st->rhs1 - st->shr1) * mode->ae_info.one_line_exp_time;
+
+    mode->ae_info.cur_long_integration_time = lef;
+    mode->ae_info.cur_integration_time = sef;
+    mode->ae_info.cur_vs_integration_time = sef;
+    mode->et_line = IMX415_HDR_FSC - st->shr0;
+}
+
+static void imx415_hdr_update_gain_info(k_sensor_mode *mode, const struct imx415_hdr_state *st)
+{
+    k_sensor_ae_info *ae = &mode->ae_info;
+
+    ae->cur_long_again = imx415_reg_to_gain(st->lef_again);
+    ae->cur_again = imx415_reg_to_gain(st->sef_again);
+    ae->cur_vs_again = ae->cur_again;
+    ae->cur_long_gain = ae->cur_long_again * ae->cur_long_dgain;
+    ae->cur_gain = ae->cur_again * ae->cur_dgain;
+    ae->cur_vs_gain = ae->cur_vs_again * ae->cur_vs_dgain;
+    if (ae->cur_gain > 0.0f && ae->cur_integration_time > 0.0f)
+        ae->hdr_ratio = (k_u32)((ae->cur_long_integration_time * ae->cur_long_gain) /
+                                (ae->cur_integration_time * ae->cur_gain) + 0.5f);
+    mode->sensor_again = st->lef_again;
+}
+
+/*
+ * Turn requested long/short exposure lines into SHR0/SHR1/RHS1. RHS1 is
+ * fixed at its maximum (see IMX415_HDR_LEF_MAX), so the short exposure only
+ * moves SHR1. RHS1 is odd and sef even, which keeps SHR1 odd.
+ */
+static k_s32 imx415_hdr_set_exposure(struct sensor_driver_dev *dev, k_u32 lef, k_u32 sef)
+{
+    k_s32 ret = 0;
+    k_u32 shr0, shr1, rhs1;
+    struct imx415_hdr_state *st = imx415_hdr_state(dev);
+    k_sensor_mode *current_mode = &dev->current_sensor_mode;
+
+    lef = MIN(IMX415_HDR_LEF_MAX, MAX(IMX415_HDR_LEF_MIN, lef)) & ~1u;
+    sef = MIN(IMX415_HDR_SEF_MAX, MAX(IMX415_HDR_SEF_MIN, sef)) & ~1u;
+
+    shr0 = IMX415_HDR_FSC - lef;
+    rhs1 = IMX415_HDR_RHS1_MAX;
+    shr1 = rhs1 - sef;
+
+    if (shr0 == st->shr0 && shr1 == st->shr1 && rhs1 == st->rhs1)
+        return 0;
+
+    ret = sensor_reg_write(&dev->i2c_info, IMX415_REG_HOLD, 0x01);
+    ret |= imx415_write_reg24(dev, IMX415_REG_SHR0_L, shr0);
+    ret |= imx415_write_reg24(dev, IMX415_REG_SHR1_L, shr1);
+    ret |= imx415_write_reg24(dev, IMX415_REG_RHS1_L, rhs1);
+    ret |= sensor_reg_write(&dev->i2c_info, IMX415_REG_HOLD, 0x00);
+    if (ret) {
+        pr_err("%s, write failed shr0 %u shr1 %u rhs1 %u\n", __func__, shr0, shr1, rhs1);
+        return ret;
+    }
+
+    st->shr0 = shr0;
+    st->shr1 = shr1;
+    st->rhs1 = rhs1;
+    imx415_hdr_update_exposure_info(current_mode, st);
+
+    pr_debug("%s, lef %u sef %u -> shr0 %u shr1 %u rhs1 %u\n",
+             __func__, lef, sef, shr0, shr1, rhs1);
+
+    return 0;
+}
+
+static k_s32 imx415_hdr_set_again(struct sensor_driver_dev *dev, float lef_gain, float sef_gain)
+{
+    k_s32 ret = 0;
+    struct imx415_hdr_state *st = imx415_hdr_state(dev);
+    k_u32 lef = imx415_gain_to_reg(lef_gain);
+    k_u32 sef = imx415_gain_to_reg(sef_gain);
+
+    if (lef == st->lef_again && sef == st->sef_again)
+        return 0;
+
+    ret = sensor_reg_write(&dev->i2c_info, IMX415_REG_HOLD, 0x01);
+    ret |= sensor_reg_write(&dev->i2c_info, IMX415_REG_AGAIN_L, lef & 0xff);
+    ret |= sensor_reg_write(&dev->i2c_info, IMX415_REG_AGAIN_H, (lef >> 8) & 0xff);
+    ret |= sensor_reg_write(&dev->i2c_info, IMX415_REG_AGAIN_SEF1_L, sef & 0xff);
+    ret |= sensor_reg_write(&dev->i2c_info, IMX415_REG_AGAIN_SEF1_H, (sef >> 8) & 0xff);
+    ret |= sensor_reg_write(&dev->i2c_info, IMX415_REG_HOLD, 0x00);
+    if (ret) {
+        pr_err("%s, write failed lef %u sef %u\n", __func__, lef, sef);
+        return ret;
+    }
+
+    st->lef_again = lef;
+    st->sef_again = sef;
+    imx415_hdr_update_gain_info(&dev->current_sensor_mode, st);
+
+    return 0;
+}
+
+/* Read back what the register table programmed so AE starts from the truth */
+static k_s32 imx415_hdr_readback(struct sensor_driver_dev *dev)
+{
+    k_s32 ret;
+    k_u16 l = 0, h = 0;
+    struct imx415_hdr_state *st = imx415_hdr_state(dev);
+    k_sensor_mode *current_mode = &dev->current_sensor_mode;
+
+    ret = imx415_read_reg24(dev, IMX415_REG_SHR0_L, &st->shr0);
+    ret |= imx415_read_reg24(dev, IMX415_REG_SHR1_L, &st->shr1);
+    ret |= imx415_read_reg24(dev, IMX415_REG_RHS1_L, &st->rhs1);
+
+    ret |= sensor_reg_read(&dev->i2c_info, IMX415_REG_AGAIN_L, &l);
+    ret |= sensor_reg_read(&dev->i2c_info, IMX415_REG_AGAIN_H, &h);
+    st->lef_again = ((h & 0xff) << 8) | (l & 0xff);
+    ret |= sensor_reg_read(&dev->i2c_info, IMX415_REG_AGAIN_SEF1_L, &l);
+    ret |= sensor_reg_read(&dev->i2c_info, IMX415_REG_AGAIN_SEF1_H, &h);
+    st->sef_again = ((h & 0xff) << 8) | (l & 0xff);
+
+    if (ret)
+        return ret;
+
+    imx415_hdr_update_exposure_info(current_mode, st);
+    imx415_hdr_update_gain_info(current_mode, st);
+
+    pr_info("%s, shr0 %u shr1 %u rhs1 %u again lef %u sef %u\n", __func__,
+            st->shr0, st->shr1, st->rhs1, st->lef_again, st->sef_again);
+
+    return 0;
 }
 
 static k_s32 sensor_init_impl(void *ctx, k_sensor_mode mode)
@@ -281,8 +595,8 @@ static k_s32 sensor_init_impl(void *ctx, k_sensor_mode mode)
         break;
     }
 
-    ret = sensor_reg_list_write(&dev->i2c_info, current_mode->reg_list);
-    ret |= sensor_reg_list_write(&dev->i2c_info, sensor_mirror_reg_list);
+    ret = imx415_reg_list_write(&dev->i2c_info, current_mode->reg_list);
+    ret |= imx415_reg_list_write(&dev->i2c_info, sensor_mirror_reg_list);
     if (ret) {
         pr_err("%s: reg list write failed, ret=%d\n", __func__, ret);
         return ret;
@@ -322,6 +636,8 @@ static k_s32 sensor_init_impl(void *ctx, k_sensor_mode mode)
         exp_time = IMX415_VMAX_LINEAR - shr0;
 
         current_mode->ae_info.cur_integration_time = current_mode->ae_info.one_line_exp_time * exp_time;
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
+        ret = imx415_hdr_readback(dev);
     } else {
         pr_err("%s, unsupport hdr_mode.\n", __func__);
     }
@@ -437,7 +753,7 @@ static k_s32 sensor_set_stream_impl(void *ctx, k_s32 enable)
     if (enable) {
         /* Leave standby, wait for internal settle, then XMSTA start */
         ret = sensor_reg_write(&dev->i2c_info, IMX415_REG_MODE_SELECT, IMX415_MODE_STREAMING);
-        rt_thread_mdelay(80);
+        rt_thread_mdelay(1);
         ret |= sensor_reg_write(&dev->i2c_info, IMX415_REG_XMSTA, IMX415_XMSTA_START);
     } else {
         ret = sensor_reg_write(&dev->i2c_info, IMX415_REG_XMSTA, IMX415_XMSTA_STOP);
@@ -459,9 +775,8 @@ static k_s32 sensor_get_again_impl(void *ctx, k_sensor_gain *gain)
     if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         gain->gain[SENSOR_LINEAR_PARAS] = current_mode->ae_info.cur_again;
     } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
-        /* TODO */
-        pr_err("%s, unsupport hdr_mode.\n", __func__);
-        return -1;
+        gain->gain[SENSOR_DUAL_EXP_L_PARAS] = current_mode->ae_info.cur_long_again;
+        gain->gain[SENSOR_DUAL_EXP_S_PARAS] = current_mode->ae_info.cur_again;
     } else {
         pr_err("%s, unsupport exposure frame.\n", __func__);
         return -1;
@@ -500,6 +815,9 @@ static k_s32 sensor_set_again_impl(void* ctx, k_sensor_gain gain)
             current_mode->ae_info.cur_long_gain  = current_mode->ae_info.cur_gain;
             current_mode->ae_info.cur_vs_gain    = current_mode->ae_info.cur_gain;
         }
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
+        ret = imx415_hdr_set_again(dev, gain.gain[SENSOR_DUAL_EXP_L_PARAS],
+                                   gain.gain[SENSOR_DUAL_EXP_S_PARAS]);
     } else {
         pr_err("%s, unsupport hdr_mode.\n", __func__);
         return -1;
@@ -519,8 +837,8 @@ static k_s32 sensor_get_dgain_impl(void *ctx, k_sensor_gain *gain)
     if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         gain->gain[SENSOR_LINEAR_PARAS] = current_mode->ae_info.cur_dgain;
     } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
-        gain->gain[SENSOR_DUAL_EXP_L_PARAS] = current_mode->ae_info.cur_dgain;
-        gain->gain[SENSOR_DUAL_EXP_S_PARAS] = current_mode->ae_info.cur_vs_dgain;
+        gain->gain[SENSOR_DUAL_EXP_L_PARAS] = current_mode->ae_info.cur_long_dgain;
+        gain->gain[SENSOR_DUAL_EXP_S_PARAS] = current_mode->ae_info.cur_dgain;
     } else {
         pr_err("%s, unsupport exposure frame.\n", __func__);
         return -1;
@@ -541,21 +859,21 @@ static k_s32 sensor_set_dgain_impl(void *ctx, k_sensor_gain gain)
     if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         dgain = (k_u32)(gain.gain[SENSOR_LINEAR_PARAS] * 1024);
         current_mode->ae_info.cur_dgain = dgain / 1024.0f;
+        current_mode->ae_info.cur_gain = current_mode->ae_info.cur_again * current_mode->ae_info.cur_dgain;
+        current_mode->ae_info.cur_long_gain = current_mode->ae_info.cur_gain;
+        current_mode->ae_info.cur_vs_gain = current_mode->ae_info.cur_gain;
     } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
+        /* no sensor digital gain is used; only track what AE asked for */
         dgain = (k_u32)(gain.gain[SENSOR_DUAL_EXP_L_PARAS] * 1024);
         current_mode->ae_info.cur_long_dgain = dgain / 1024.0f;
-
-        //dgain = (k_u32)(gain.gain[SENSOR_DUAL_EXP_S_PARAS] * 1024);
-        // TODO wirte vs gain register
-        current_mode->ae_info.cur_dgain = current_mode->ae_info.cur_long_dgain;
-        current_mode->ae_info.cur_vs_dgain = current_mode->ae_info.cur_long_dgain;
+        dgain = (k_u32)(gain.gain[SENSOR_DUAL_EXP_S_PARAS] * 1024);
+        current_mode->ae_info.cur_dgain = dgain / 1024.0f;
+        current_mode->ae_info.cur_vs_dgain = current_mode->ae_info.cur_dgain;
+        imx415_hdr_update_gain_info(current_mode, imx415_hdr_state(dev));
     } else {
         pr_err("%s, unsupport hdr_mode.\n", __func__);
         return -1;
     }
-    current_mode->ae_info.cur_gain = current_mode->ae_info.cur_again * current_mode->ae_info.cur_dgain;
-    current_mode->ae_info.cur_long_gain = current_mode->ae_info.cur_gain;
-    current_mode->ae_info.cur_vs_gain = current_mode->ae_info.cur_gain;
 
     pr_debug("%s,cur_gain(%d)\n", __func__, (k_u32)(current_mode->ae_info.cur_gain * 10000));
 
@@ -573,8 +891,8 @@ static k_s32 sensor_get_intg_time_impl(void *ctx, k_sensor_intg_time *time)
     if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         time->intg_time[SENSOR_LINEAR_PARAS] = current_mode->ae_info.cur_integration_time;
     } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
-        pr_err("%s, unsupport hdr_mode.\n", __func__);
-        return -1;
+        time->intg_time[SENSOR_DUAL_EXP_L_PARAS] = current_mode->ae_info.cur_long_integration_time;
+        time->intg_time[SENSOR_DUAL_EXP_S_PARAS] = current_mode->ae_info.cur_integration_time;
     } else {
         pr_err("%s, unsupport hdr_mode.\n", __func__);
         return -1;
@@ -611,6 +929,14 @@ static k_s32 sensor_set_intg_time_impl(void *ctx, k_sensor_intg_time time)
             current_mode->et_line = exp_line;
             current_mode->ae_info.cur_integration_time = (float)current_mode->et_line * current_mode->ae_info.one_line_exp_time;
         }
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
+        float line = current_mode->ae_info.one_line_exp_time;
+        k_u32 lef = (k_u32)(time.intg_time[SENSOR_DUAL_EXP_L_PARAS] / line);
+        k_u32 sef = (k_u32)(time.intg_time[SENSOR_DUAL_EXP_S_PARAS] / line);
+
+        ret = imx415_hdr_set_exposure(dev, lef, sef);
+        if (!ret)
+            imx415_hdr_update_gain_info(current_mode, imx415_hdr_state(dev));
     } else {
         pr_err("%s, unsupport hdr_mode.\n", __func__);
         return -1;
@@ -848,7 +1174,7 @@ k_s32 sensor_imx415_probe(struct k_sensor_probe_cfg *cfg, struct sensor_driver_d
 
     snprintf(dev->sensor_name, sizeof(dev->sensor_name), "imx415_csi%d", cfg->csi_num);
 
-    _sensor_power_state_set(dev, 1, 1);
+    _sensor_power_state_set(dev, 1);
     dev->power_flag = K_TRUE;
     dev->init_flag = K_TRUE;
 

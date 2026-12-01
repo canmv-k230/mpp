@@ -206,6 +206,64 @@ static const k_sensor_mode sensor_csi0_mode_list[] = {
         .sensor_ae_info = &sensor_csi0_ae_info[0],
 #endif
     },
+    {
+        .index = 3,
+        .sensor_type = IMX335_MIPI_CSI0_4LANE_2592X1944_25FPS_10BIT_2DOL,
+        .size = {
+            .bounds_width = 2592,
+            .bounds_height = 1944,
+            .top = 0,
+            .left = 0,
+            .width = 2592,
+            .height = 1944,
+        },
+        .fps = 25000,
+        .hdr_mode = SENSOR_MODE_HDR_STITCH,
+        .stitching_mode = SENSOR_STITCHING_L_AND_S,
+        .bit_width = 10,
+        .bayer_pattern = BAYER_PAT_RGGB,
+        .mipi_info = {
+            .csi_id = 0,
+            .mipi_lanes = 4,
+            .data_type = 0x2B,
+        },
+        .reg_list = imx335_mipi_4lane_raw10_dol_2x_regs,
+        .mclk_setting = {
+            {K_FALSE},
+            {K_FALSE},
+            {K_FALSE},
+        },
+        .sensor_ae_info = &sensor_ae_info_dol2,
+    },
+    {
+        .index = 4,
+        .sensor_type = IMX335_MIPI_CSI0_4LANE_2592X1944_7P5FPS_10BIT_3DOL,
+        .size = {
+            .bounds_width = 2592,
+            .bounds_height = 1944,
+            .top = 0,
+            .left = 0,
+            .width = 2592,
+            .height = 1944,
+        },
+        .fps = 7500,
+        .hdr_mode = SENSOR_MODE_HDR_STITCH,
+        .stitching_mode = SENSOR_STITCHING_3DOL,
+        .bit_width = 10,
+        .bayer_pattern = BAYER_PAT_RGGB,
+        .mipi_info = {
+            .csi_id = 0,
+            .mipi_lanes = 4,
+            .data_type = 0x2B,
+        },
+        .reg_list = imx335_mipi_4lane_raw10_3x_regs,
+        .mclk_setting = {
+            {K_FALSE},
+            {K_FALSE},
+            {K_FALSE},
+        },
+        .sensor_ae_info = &sensor_ae_info_dol3,
+    },
 #endif // CONFIG_MPP_SENSOR_IMX335_ENABLE_4LANE_CONFIGURE
 };
 

@@ -163,27 +163,29 @@ k_s32 sensor_autofocus_dev_get_capability(void* ctx, k_sensor_autofocus_caps* ca
     if (!dev || !caps) {
         return -1;
     }
-    if (!dev->af_dev) {
-        return -1;
-    }
-    if (!dev->af_dev->get_capability) {
-        return -1;
+    memset(caps, 0, sizeof(*caps));
+    if (!dev->af_dev || !dev->af_dev->get_capability) {
+        return 0;
     }
     return dev->af_dev->get_capability(dev, caps);
 }
 
+/* 0: powered, 1: sensor has no AF, <0: AF is present but the call failed. */
 k_s32 sensor_autofocus_dev_power(void* ctx, int on_off)
 {
     struct sensor_driver_dev* dev = (struct sensor_driver_dev*)ctx;
+    k_sensor_autofocus_caps caps;
 
-    if (!dev) {
-        return -1;
+    if (!dev || !dev->af_dev || !dev->af_dev->power) {
+        return 1;
     }
-    if (!dev->af_dev) {
-        return -1;
+
+    memset(&caps, 0, sizeof(caps));
+    if (!dev->af_dev->get_capability ||
+        dev->af_dev->get_capability(dev, &caps) != 0 ||
+        !caps.isSupport) {
+        return 1;
     }
-    if (!dev->af_dev->power) {
-        return -1;
-    }
+
     return dev->af_dev->power(dev, on_off);
 }

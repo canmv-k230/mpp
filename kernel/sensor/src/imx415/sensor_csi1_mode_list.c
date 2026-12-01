@@ -263,4 +263,128 @@ static const k_sensor_mode sensor_csi1_mode_list[] = {
         .reg_list = imx415_mipi2lane_raw10_3840x2160_30fps_mclk_37m125,
         .sensor_ae_info = &sensor_csi1_ae_info[2],
     },
+    {
+        .index = 3,
+        .sensor_type = IMX415_MIPI_CSI1_2LANE_1920X1080_30FPS_10BIT_LINEAR,
+        .size = {
+            .bounds_width = 1920,
+            .bounds_height = 1080,
+            .top = 0,
+            .left = 0,
+            .width = 1920,
+            .height = 1080,
+        },
+        .fps = 30000,
+        .hdr_mode = SENSOR_MODE_LINEAR,
+        .bit_width = 10,
+        .bayer_pattern = BAYER_PAT_GBRG,
+        .mipi_info = {
+            .csi_id = 1,
+            .mipi_lanes = 2,
+            .data_type = 0x2B,
+        },
+#if defined (CONFIG_MPP_SENSOR_IMX415_ON_CSI1_USE_CHIP_CLK)
+        .mclk_setting = {
+            {
+                .mclk_setting_en = K_TRUE,
+                .setting.id = CONFIG_MPP_CSI_DEV1_MCLK_NUM,
+                .setting.mclk_sel = SENSOR_PLL1_CLK_DIV4,
+                .setting.mclk_div = 16, /* 594/16 = 37.125 MHz */
+            },
+            {K_FALSE},
+            {K_FALSE},
+        },
+#else
+        .mclk_setting = {
+            {K_FALSE},
+            {K_FALSE},
+            {K_FALSE},
+        },
+#endif
+        .reg_list = imx415_mipi2lane_raw10_1920x1080_30fps_mclk_37m125,
+        .sensor_ae_info = &sensor_csi1_ae_info[2],
+    },
+    {
+        .index = 4,
+        .sensor_type = IMX415_MIPI_CSI1_2LANE_1280X720_30FPS_10BIT_LINEAR,
+        .size = {
+            .bounds_width = 1280,
+            .bounds_height = 720,
+            .top = 0,
+            .left = 0,
+            .width = 1280,
+            .height = 720,
+        },
+        .fps = 30000,
+        .hdr_mode = SENSOR_MODE_LINEAR,
+        .bit_width = 10,
+        .bayer_pattern = BAYER_PAT_GBRG,
+        .mipi_info = {
+            .csi_id = 1,
+            .mipi_lanes = 2,
+            .data_type = 0x2B,
+        },
+#if defined (CONFIG_MPP_SENSOR_IMX415_ON_CSI1_USE_CHIP_CLK)
+        .mclk_setting = {
+            {
+                .mclk_setting_en = K_TRUE,
+                .setting.id = CONFIG_MPP_CSI_DEV1_MCLK_NUM,
+                .setting.mclk_sel = SENSOR_PLL1_CLK_DIV4,
+                .setting.mclk_div = 16, /* 594/16 = 37.125 MHz */
+            },
+            {K_FALSE},
+            {K_FALSE},
+        },
+#else
+        .mclk_setting = {
+            {K_FALSE},
+            {K_FALSE},
+            {K_FALSE},
+        },
+#endif
+        .reg_list = imx415_mipi2lane_raw10_1280x720_30fps_mclk_37m125,
+        .sensor_ae_info = &sensor_csi1_ae_info[2],
+    },
+    {
+        .index = 5,
+        .sensor_type = IMX415_MIPI_CSI1_2LANE_1920X1080_30FPS_12BIT_HDR2,
+        .size = {
+            .bounds_width = 1920,
+            .bounds_height = 1080,
+            .top = 0,
+            .left = 0,
+            .width = 1920,
+            .height = 1080,
+        },
+        .fps = 30000,
+        .hdr_mode = SENSOR_MODE_HDR_STITCH,
+        .stitching_mode = SENSOR_STITCHING_L_AND_S,
+        .bit_width = 12,
+        .bayer_pattern = BAYER_PAT_GBRG,
+        .mipi_info = {
+            .csi_id = 1,
+            .mipi_lanes = 2,
+            .data_type = 0x2C, /* RAW12, on VC0 (long) and VC1 (short) */
+        },
+#if defined (CONFIG_MPP_SENSOR_IMX415_ON_CSI1_USE_CHIP_CLK)
+        .mclk_setting = {
+            {
+                .mclk_setting_en = K_TRUE,
+                .setting.id = CONFIG_MPP_CSI_DEV1_MCLK_NUM,
+                .setting.mclk_sel = SENSOR_PLL1_CLK_DIV4,
+                .setting.mclk_div = 16, /* 594/16 = 37.125 MHz */
+            },
+            {K_FALSE},
+            {K_FALSE},
+        },
+#else
+        .mclk_setting = {
+            {K_FALSE},
+            {K_FALSE},
+            {K_FALSE},
+        },
+#endif
+        .reg_list = imx415_mipi2lane_raw12_1920x1080_30fps_hdr2_mclk_37m125,
+        .sensor_ae_info = &imx415_hdr2_ae_info,
+    },
 };

@@ -980,15 +980,13 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
         case KD_IOC_SENSOR_G_FOCUS_CAP: {
             k_sensor_autofocus_caps caps;
 
-            if (dev->sensor_func.sensor_get_foucs_cap == NULL) {
-                rt_kprintf("%s (%s)sensor_get_foucs_cap is null\n", __func__, dev->sensor_name);
-				return -1;
-			}
-
-            ret = dev->sensor_func.sensor_get_foucs_cap(dev, &caps);
-            if (ret) {
-                rt_kprintf("%s (%s)sensor_get_foucs_cap err\n", __func__, dev->sensor_name);
-                return -1;
+            memset(&caps, 0, sizeof(caps));
+            if (dev->sensor_func.sensor_get_foucs_cap != NULL) {
+                ret = dev->sensor_func.sensor_get_foucs_cap(dev, &caps);
+                if (ret < 0) {
+                    rt_kprintf("%s (%s)sensor_get_foucs_cap err\n", __func__, dev->sensor_name);
+                    return -1;
+                }
             }
 
             if (sizeof(caps) != lwp_put_to_user(args, &caps, sizeof(caps))){
@@ -1003,8 +1001,8 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
             unsigned long raw_arg = (unsigned long)args;
 
             if (dev->sensor_func.sensor_set_focus_power == NULL) {
-                rt_kprintf("%s (%s)sensor_set_focus_power is null\n", __func__, dev->sensor_name);
-                return -1;
+                ret = 1;
+                break;
             }
 
             if (raw_arg <= 1) {
@@ -1015,7 +1013,7 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
             }
 
             ret = dev->sensor_func.sensor_set_focus_power(dev, on_off);
-            if (ret) {
+            if (ret < 0) {
                 rt_kprintf("%s (%s)sensor_set_focus_power err\n", __func__, dev->sensor_name);
                 return -1;
             }

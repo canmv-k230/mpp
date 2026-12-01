@@ -99,6 +99,152 @@
 /* include sensor register configure */
 #include "sensor_reg_table.c"
 
+/* 2DOL: FSC = VMAX*2, line time 5.025 us. Short is long/16. */
+static k_sensor_ae_info sensor_ae_info_dol2 = {
+    .frame_length = IMX335_VMAX_DOL2 << 1,
+    .cur_frame_length = IMX335_VMAX_DOL2 << 1,
+    .one_line_exp_time = 0.000005025,
+    .gain_accuracy = 1024,
+
+    .min_gain = 1.0,
+    .max_gain = 50.0,
+
+    .int_time_delay_frame = 1,
+    .gain_delay_frame = 1,
+    .color_type = SENSOR_COLOR,
+
+    .integration_time_increment = 0.000005025 * 4,
+    .gain_increment = IMX335_AGAIN_STEP,
+
+    .max_long_integraion_line = 7460,
+    .min_long_integraion_line = 64,
+
+    .max_integraion_line = 464,
+    .min_integraion_line = 4,
+
+    .max_vs_integraion_line = 464,
+    .min_vs_integraion_line = 4,
+
+    .max_long_integraion_time = 0.000005025 * 7460,
+    .min_long_integraion_time = 0.000005025 * 64,
+
+    .max_integraion_time = 0.000005025 * 464,
+    .min_integraion_time = 0.000005025 * 4,
+
+    .max_vs_integraion_time = 0.000005025 * 464,
+    .min_vs_integraion_time = 0.000005025 * 4,
+
+    .cur_long_integration_time = 0.0,
+    .cur_integration_time = 0.0,
+    .cur_vs_integration_time = 0.0,
+
+    .cur_long_again = 1.0,
+    .cur_long_dgain = 1.0,
+    .cur_again = 1.0,
+    .cur_dgain = 1.0,
+    .cur_vs_again = 1.0,
+    .cur_vs_dgain = 1.0,
+
+    .a_long_gain.min = 1.0,
+    .a_long_gain.max = 100.0,
+    .a_long_gain.step = (1.0f / 256.0f),
+
+    .a_gain.min = 1.0,
+    .a_gain.max = 100.0,
+    .a_gain.step = (1.0f / 256.0f),
+
+    .a_vs_gain.min = 1.0,
+    .a_vs_gain.max = 100.0,
+    .a_vs_gain.step = (1.0f / 256.0f),
+
+    .d_long_gain.max = 1.0,
+    .d_long_gain.min = 1.0,
+    .d_long_gain.step = (1.0f / 1024.0f),
+
+    .d_gain.max = 1.0,
+    .d_gain.min = 1.0,
+    .d_gain.step = (1.0f / 1024.0f),
+
+    .d_vs_gain.max = 1.0,
+    .d_vs_gain.min = 1.0,
+    .d_vs_gain.step = (1.0f / 1024.0f),
+
+    .cur_fps = 25,
+};
+
+/* 3DOL: FSC = VMAX*4, line time 7.407 us. Middle is long/16, very-short is middle/16. */
+static k_sensor_ae_info sensor_ae_info_dol3 = {
+    .frame_length = IMX335_VMAX_DOL3 << 2,
+    .cur_frame_length = IMX335_VMAX_DOL3 << 2,
+    .one_line_exp_time = 0.000007407,
+    .gain_accuracy = 1024,
+
+    .min_gain = 1.0,
+    .max_gain = 50.0,
+
+    .int_time_delay_frame = 1,
+    .gain_delay_frame = 1,
+    .color_type = SENSOR_COLOR,
+
+    .integration_time_increment = 0.000007407 * 6,
+    .gain_increment = IMX335_AGAIN_STEP,
+
+    .max_long_integraion_line = 15360,
+    .min_long_integraion_line = 1536,
+
+    .max_integraion_line = 960,
+    .min_integraion_line = 96,
+
+    .max_vs_integraion_line = 60,
+    .min_vs_integraion_line = 6,
+
+    .max_long_integraion_time = 0.000007407 * 15360,
+    .min_long_integraion_time = 0.000007407 * 1536,
+
+    .max_integraion_time = 0.000007407 * 960,
+    .min_integraion_time = 0.000007407 * 96,
+
+    .max_vs_integraion_time = 0.000007407 * 60,
+    .min_vs_integraion_time = 0.000007407 * 6,
+
+    .cur_long_integration_time = 0.0,
+    .cur_integration_time = 0.0,
+    .cur_vs_integration_time = 0.0,
+
+    .cur_long_again = 1.0,
+    .cur_long_dgain = 1.0,
+    .cur_again = 1.0,
+    .cur_dgain = 1.0,
+    .cur_vs_again = 1.0,
+    .cur_vs_dgain = 1.0,
+
+    .a_long_gain.min = 1.0,
+    .a_long_gain.max = 100.0,
+    .a_long_gain.step = (1.0f / 256.0f),
+
+    .a_gain.min = 1.0,
+    .a_gain.max = 100.0,
+    .a_gain.step = (1.0f / 256.0f),
+
+    .a_vs_gain.min = 1.0,
+    .a_vs_gain.max = 100.0,
+    .a_vs_gain.step = (1.0f / 256.0f),
+
+    .d_long_gain.max = 1.0,
+    .d_long_gain.min = 1.0,
+    .d_long_gain.step = (1.0f / 1024.0f),
+
+    .d_gain.max = 1.0,
+    .d_gain.min = 1.0,
+    .d_gain.step = (1.0f / 1024.0f),
+
+    .d_vs_gain.max = 1.0,
+    .d_vs_gain.min = 1.0,
+    .d_vs_gain.step = (1.0f / 1024.0f),
+
+    .cur_fps = 7,
+};
+
 #if defined (CONFIG_MPP_ENABLE_CSI_DEV_0)
     #include "sensor_csi0_mode_list.c"
 #endif // CONFIG_MPP_ENABLE_CSI_DEV_0
@@ -303,6 +449,51 @@ static k_s32 sensor_init_impl(void *ctx, k_sensor_mode mode)
         exp_time = IMX335_VMAX_LINEAR - ((SHR0_m <<8) | SHR0_l);
 
         current_mode->ae_info.cur_integration_time =  current_mode->ae_info.one_line_exp_time * exp_time;
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH &&
+               current_mode->stitching_mode == SENSOR_STITCHING_L_AND_S) {
+        k_u16 SHR0_m, SHR0_l;
+        k_u16 SHR1_m, SHR1_l;
+        k_u16 RHS1_m, RHS1_l;
+        k_u32 exp_time, exp_shorttime;
+
+        ret = sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR0_L, &SHR0_l);
+        ret |= sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR0_M, &SHR0_m);
+        exp_time = current_mode->ae_info.frame_length - ((SHR0_m << 8) | SHR0_l);
+        current_mode->ae_info.cur_long_integration_time = current_mode->ae_info.one_line_exp_time * exp_time;
+
+        ret = sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR1_L, &SHR1_l);
+        ret |= sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR1_M, &SHR1_m);
+        ret = sensor_reg_read(&dev->i2c_info, IMX335_REG_RHS1_L, &RHS1_l);
+        ret |= sensor_reg_read(&dev->i2c_info, IMX335_REG_RHS1_M, &RHS1_m);
+        exp_shorttime = ((RHS1_m << 8) | RHS1_l) - ((SHR1_m << 8) | SHR1_l);
+        current_mode->ae_info.cur_integration_time = current_mode->ae_info.one_line_exp_time * exp_shorttime;
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH &&
+               current_mode->stitching_mode == SENSOR_STITCHING_3DOL) {
+        k_u16 SHR0_m, SHR0_l;
+        k_u16 SHR1_m, SHR1_l;
+        k_u16 SHR2_m, SHR2_l;
+        k_u16 RHS1_m, RHS1_l;
+        k_u16 RHS2_m, RHS2_l;
+        k_u32 exp_time, exp_shorttime, exp_vstime;
+
+        ret = sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR0_L, &SHR0_l);
+        ret |= sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR0_M, &SHR0_m);
+        exp_time = current_mode->ae_info.frame_length - ((SHR0_m << 8) | SHR0_l);
+        current_mode->ae_info.cur_long_integration_time = current_mode->ae_info.one_line_exp_time * exp_time;
+
+        ret = sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR1_L, &SHR1_l);
+        ret |= sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR1_M, &SHR1_m);
+        ret = sensor_reg_read(&dev->i2c_info, IMX335_REG_RHS1_L, &RHS1_l);
+        ret |= sensor_reg_read(&dev->i2c_info, IMX335_REG_RHS1_M, &RHS1_m);
+        exp_shorttime = ((RHS1_m << 8) | RHS1_l) - ((SHR1_m << 8) | SHR1_l);
+        current_mode->ae_info.cur_integration_time = current_mode->ae_info.one_line_exp_time * exp_shorttime;
+
+        ret = sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR2_L, &SHR2_l);
+        ret |= sensor_reg_read(&dev->i2c_info, IMX335_REG_SHR2_M, &SHR2_m);
+        ret = sensor_reg_read(&dev->i2c_info, IMX335_REG_RHS2_L, &RHS2_l);
+        ret |= sensor_reg_read(&dev->i2c_info, IMX335_REG_RHS2_M, &RHS2_m);
+        exp_vstime = ((RHS2_m << 8) | RHS2_l) - ((SHR2_m << 8) | SHR2_l);
+        current_mode->ae_info.cur_vs_integration_time = current_mode->ae_info.one_line_exp_time * exp_vstime;
     } else {
         pr_err("%s, unsupport hdr_mode.\n", __func__);
     }
@@ -436,10 +627,15 @@ static k_s32 sensor_get_again_impl(void *ctx, k_sensor_gain *gain)
 
     if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         gain->gain[SENSOR_LINEAR_PARAS] = current_mode->ae_info.cur_again;
-    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
-        /* TODO */
-        pr_err("%s, unsupport hdr_mode.\n", __func__);
-        return -1;
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH &&
+               current_mode->stitching_mode == SENSOR_STITCHING_L_AND_S) {
+        gain->gain[SENSOR_DUAL_EXP_L_PARAS] = current_mode->ae_info.cur_long_again;
+        gain->gain[SENSOR_DUAL_EXP_S_PARAS] = current_mode->ae_info.cur_again;
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH &&
+               current_mode->stitching_mode == SENSOR_STITCHING_3DOL) {
+        gain->gain[SENSOR_TRI_EXP_L_PARAS] = current_mode->ae_info.cur_long_again;
+        gain->gain[SENSOR_TRI_EXP_S_PARAS] = current_mode->ae_info.cur_again;
+        gain->gain[SENSOR_TRI_EXP_VS_PARAS] = current_mode->ae_info.cur_vs_again;
     } else {
         pr_err("%s, unsupport exposure frame.\n", __func__);
         return -1;
@@ -566,9 +762,15 @@ static k_s32 sensor_get_intg_time_impl(void *ctx, k_sensor_intg_time *time)
 
     if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         time->intg_time[SENSOR_LINEAR_PARAS] = current_mode->ae_info.cur_integration_time;
-    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
-        pr_err("%s, unsupport hdr_mode.\n", __func__);
-        return -1;
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH &&
+               current_mode->stitching_mode == SENSOR_STITCHING_L_AND_S) {
+        time->intg_time[SENSOR_DUAL_EXP_L_PARAS] = current_mode->ae_info.cur_long_integration_time;
+        time->intg_time[SENSOR_DUAL_EXP_S_PARAS] = current_mode->ae_info.cur_integration_time;
+    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH &&
+               current_mode->stitching_mode == SENSOR_STITCHING_3DOL) {
+        time->intg_time[SENSOR_TRI_EXP_L_PARAS] = current_mode->ae_info.cur_long_integration_time;
+        time->intg_time[SENSOR_TRI_EXP_S_PARAS] = current_mode->ae_info.cur_integration_time;
+        time->intg_time[SENSOR_TRI_EXP_VS_PARAS] = current_mode->ae_info.cur_vs_integration_time;
     } else {
         pr_err("%s, unsupport hdr_mode.\n", __func__);
         return -1;
@@ -603,8 +805,60 @@ if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         //rt_kprintf("cur_integration_time: %d et_line:%u\n", (k_u32)(current_mode->ae_info.cur_integration_time*1000000), exp_line);
     }
 } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
-        pr_err("%s, unsupport hdr_mode.\n", __func__);
-        return -1;
+        k_u16 exp_s_line = 0;
+        k_u16 exp_vs_line = 0;
+
+        integraion_time = time.intg_time[SENSOR_DUAL_EXP_L_PARAS];
+        exp_line = integraion_time / current_mode->ae_info.one_line_exp_time;
+        exp_line = MIN(current_mode->ae_info.max_long_integraion_line,
+                       MAX(current_mode->ae_info.min_long_integraion_line, exp_line));
+
+        if (current_mode->stitching_mode == SENSOR_STITCHING_L_AND_S) {
+            float temp;
+            exp_line = ((exp_line + 2) >> 2) << 2;
+            temp = (float)exp_line / (4.0f * DOL2_ratio);
+            exp_s_line = ((k_u16)(temp + 0.5f)) << 2;
+            exp_s_line = MIN(current_mode->ae_info.max_integraion_line,
+                             MAX(current_mode->ae_info.min_integraion_line, exp_s_line));
+            if (current_mode->et_line != exp_line) {
+                k_u16 SHR0 = current_mode->ae_info.frame_length - exp_line;
+                k_u16 SHR1 = DOL2_RHS1 - exp_s_line;
+                ret = sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR0_L, SHR0 & 0xff);
+                ret |= sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR0_M, (SHR0 >> 8) & 0xff);
+                ret |= sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR1_L, SHR1 & 0xff);
+                ret |= sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR1_M, (SHR1 >> 8) & 0xff);
+                current_mode->et_line = exp_line;
+            }
+        } else if (current_mode->stitching_mode == SENSOR_STITCHING_3DOL) {
+            float temp = (float)exp_line / 6.0f;
+            exp_line = (k_u16)(temp + 0.5f) * 6;
+            temp = (float)exp_line / (6.0f * DOL3_LS_ratio);
+            exp_s_line = (k_u16)(temp + 0.5f) * 6;
+            exp_s_line = MIN(current_mode->ae_info.max_integraion_line,
+                             MAX(current_mode->ae_info.min_integraion_line, exp_s_line));
+            temp = (float)exp_line / (6.0f * DOL3_LS_ratio * DOL3_VS_ratio);
+            exp_vs_line = (k_u16)(temp + 0.5f) * 6;
+            exp_vs_line = MIN(current_mode->ae_info.max_vs_integraion_line,
+                              MAX(current_mode->ae_info.min_vs_integraion_line, exp_vs_line));
+            if (current_mode->et_line != exp_line) {
+                k_u16 SHR0 = current_mode->ae_info.frame_length - exp_line;
+                k_u16 SHR1 = DOL3_RHS1 - exp_s_line;
+                k_u16 SHR2 = DOL3_RHS2 - exp_vs_line;
+                ret = sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR0_L, SHR0 & 0xff);
+                ret |= sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR0_M, (SHR0 >> 8) & 0xff);
+                ret |= sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR1_L, SHR1 & 0xff);
+                ret |= sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR1_M, (SHR1 >> 8) & 0xff);
+                ret |= sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR2_L, SHR2 & 0xff);
+                ret |= sensor_reg_write(&dev->i2c_info, IMX335_REG_SHR2_M, (SHR2 >> 8) & 0xff);
+                current_mode->et_line = exp_line;
+            }
+        } else {
+            pr_err("%s, unsupport stitching_mode.\n", __func__);
+            return -1;
+        }
+        current_mode->ae_info.cur_long_integration_time = current_mode->ae_info.one_line_exp_time * exp_line;
+        current_mode->ae_info.cur_integration_time = current_mode->ae_info.one_line_exp_time * exp_s_line;
+        current_mode->ae_info.cur_vs_integration_time = current_mode->ae_info.one_line_exp_time * exp_vs_line;
     } else {
         pr_err("%s, unsupport hdr_mode.\n", __func__);
         return -1;
@@ -645,7 +899,7 @@ static k_s32 sensor_get_fps_impl(void *ctx, k_u32 *fps)
     (void)dev;
 
     pr_info("%s enter, %s\n", __func__, dev->sensor_name);
-    *fps = 30000;
+    *fps = dev->current_sensor_mode.fps;
 
     return ret;
 }

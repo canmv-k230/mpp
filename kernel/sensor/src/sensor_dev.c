@@ -306,6 +306,8 @@ static const struct sensor_type_name sth_table[] = {
     SENSOR_TYPE_NAME(IMX335_MIPI_CSI0_2LANE_2592X1944_30FPS_12BIT_LINEAR),
 #if defined (CONFIG_MPP_SENSOR_IMX335_ENABLE_4LANE_CONFIGURE)
     SENSOR_TYPE_NAME(IMX335_MIPI_CSI0_4LANE_2592X1944_30FPS_12BIT_LINEAR),
+    SENSOR_TYPE_NAME(IMX335_MIPI_CSI0_4LANE_2592X1944_25FPS_10BIT_2DOL),
+    SENSOR_TYPE_NAME(IMX335_MIPI_CSI0_4LANE_2592X1944_7P5FPS_10BIT_3DOL),
 #endif // CONFIG_MPP_SENSOR_IMX335_ENABLE_4LANE_CONFIGURE
 #endif // CONFIG_MPP_ENABLE_CSI_DEV_0
 
@@ -511,6 +513,8 @@ static const struct sensor_type_name sth_table[] = {
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI0_2LANE_3840X2160_15FPS_10BIT_LINEAR),
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI0_2LANE_3840X2160_25FPS_10BIT_LINEAR),
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI0_2LANE_3840X2160_30FPS_10BIT_LINEAR),
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI0_2LANE_1920X1080_30FPS_10BIT_LINEAR),
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI0_2LANE_1280X720_30FPS_10BIT_LINEAR),
 #if defined (CONFIG_MPP_SENSOR_IMX415_ENABLE_4LANE_CONFIGURE)
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI0_4LANE_3840X2160_30FPS_10BIT_LINEAR),
 #endif // CONFIG_MPP_SENSOR_IMX415_ENABLE_4LANE_CONFIGURE
@@ -519,11 +523,24 @@ static const struct sensor_type_name sth_table[] = {
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI1_2LANE_3840X2160_15FPS_10BIT_LINEAR),
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI1_2LANE_3840X2160_25FPS_10BIT_LINEAR),
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI1_2LANE_3840X2160_30FPS_10BIT_LINEAR),
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI1_2LANE_1920X1080_30FPS_10BIT_LINEAR),
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI1_2LANE_1280X720_30FPS_10BIT_LINEAR),
 #endif // CONFIG_MPP_ENABLE_CSI_DEV_1
 #if defined (CONFIG_MPP_ENABLE_CSI_DEV_2)
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI2_2LANE_3840X2160_15FPS_10BIT_LINEAR),
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI2_2LANE_3840X2160_25FPS_10BIT_LINEAR),
     SENSOR_TYPE_NAME(IMX415_MIPI_CSI2_2LANE_3840X2160_30FPS_10BIT_LINEAR),
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI2_2LANE_1920X1080_30FPS_10BIT_LINEAR),
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI2_2LANE_1280X720_30FPS_10BIT_LINEAR),
+#endif // CONFIG_MPP_ENABLE_CSI_DEV_2
+#if defined (CONFIG_MPP_ENABLE_CSI_DEV_0)
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI0_2LANE_1920X1080_30FPS_12BIT_HDR2),
+#endif // CONFIG_MPP_ENABLE_CSI_DEV_0
+#if defined (CONFIG_MPP_ENABLE_CSI_DEV_1)
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI1_2LANE_1920X1080_30FPS_12BIT_HDR2),
+#endif // CONFIG_MPP_ENABLE_CSI_DEV_1
+#if defined (CONFIG_MPP_ENABLE_CSI_DEV_2)
+    SENSOR_TYPE_NAME(IMX415_MIPI_CSI2_2LANE_1920X1080_30FPS_12BIT_HDR2),
 #endif // CONFIG_MPP_ENABLE_CSI_DEV_2
 #endif // CONFIG_MPP_ENABLE_SENSOR_IMX415
     /* last type set to U32 MAX */
@@ -541,10 +558,17 @@ static const char *sensor_type_name(k_vicap_sensor_type type)
     return "UNKNOWN";
 }
 
-static k_u32 sensor_mode_fps(const k_sensor_mode *mode)
+static void sensor_mode_fps_text(const k_sensor_mode *mode, char *buf, size_t len)
 {
-    /* Sensor mode tables store FPS in milli-FPS, while shell output uses FPS. */
-    return mode->fps >= 1000 ? mode->fps / 1000 : mode->fps;
+    /* Mode tables store milli-FPS. 7500 is 7.5, 30000 is 30. */
+    k_u32 fps = mode->fps;
+
+    if (fps >= 1000 && (fps % 1000) != 0)
+        rt_snprintf(buf, len, "%u.%u", fps / 1000, (fps % 1000) / 100);
+    else if (fps >= 1000)
+        rt_snprintf(buf, len, "%u", fps / 1000);
+    else
+        rt_snprintf(buf, len, "%u", fps);
 }
 
 static int sensor_mode_type_seen(const struct sensor_driver_dev *dev,
@@ -616,12 +640,15 @@ static void list_sensor(k_s32 argc, char** argv)
                 continue;
             }
 
-            rt_kprintf("    %17d -> %s (%ux%u@%u, %u lanes)\n",
+            char fps_text[8];
+
+            sensor_mode_fps_text(mode, fps_text, sizeof(fps_text));
+            rt_kprintf("    %17d -> %s (%ux%u@%s, %u lanes)\n",
                        mode->sensor_type,
                        sensor_type_name(mode->sensor_type),
                        mode->size.width,
                        mode->size.height,
-                       sensor_mode_fps(mode),
+                       fps_text,
                        mode->mipi_info.mipi_lanes);
         }
     }
@@ -640,13 +667,16 @@ static void list_sensor(k_s32 argc, char** argv)
 
         mode = find_detected_sensor_mode(sth_table[i].type, &csi);
         if (mode != NULL) {
-            rt_kprintf("  [SUPPORTED]    CSI%u %17d -> %s (%ux%u@%u, %u lanes)\n",
+            char fps_text[8];
+
+            sensor_mode_fps_text(mode, fps_text, sizeof(fps_text));
+            rt_kprintf("  [SUPPORTED]    CSI%u %17d -> %s (%ux%u@%s, %u lanes)\n",
                        csi,
                        sth_table[i].type,
                        sth_table[i].name,
                        mode->size.width,
                        mode->size.height,
-                       sensor_mode_fps(mode),
+                       fps_text,
                        mode->mipi_info.mipi_lanes);
         } else {
             rt_kprintf("  [NOT DETECTED] %17d -> %s\n",
