@@ -6,6 +6,8 @@
 #include "LiveFrameSource.h"
 #include "g711LiveFrameSource.h"
 
+using namespace kd_rtsp_client;
+
 class ClientProbe : public LiveFrameSource {
   public:
     ClientProbe(UsageEnvironment& env, size_t q) : LiveFrameSource(env, q) {}

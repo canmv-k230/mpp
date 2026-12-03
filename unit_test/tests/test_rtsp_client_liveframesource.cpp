@@ -8,6 +8,8 @@
 #include "LiveFrameSource.h"
 #include "g711LiveFrameSource.h"
 
+using namespace kd_rtsp_client;
+
 namespace {
 
 class ClientLiveFrameSourceProbe : public LiveFrameSource {

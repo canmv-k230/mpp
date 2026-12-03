@@ -16,6 +16,8 @@
 #include "BasicUsageEnvironment.hh"
 #include "g711LiveFrameSource.h"
 
+using kd_rtsp_client::G711LiveFrameSource;
+
 // Forward function definitions:
 
 struct RtspHooks {

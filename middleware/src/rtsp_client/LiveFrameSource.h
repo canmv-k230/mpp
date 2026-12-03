@@ -1,5 +1,5 @@
-#ifndef _LIVEFRAMESOURCE_H
-#define _LIVEFRAMESOURCE_H
+#ifndef _CLIENT_LIVEFRAMESOURCE_H
+#define _CLIENT_LIVEFRAMESOURCE_H
 
 #include "FramedSource.hh"
 #include <list>
@@ -9,6 +9,9 @@
 #include <atomic>
 #include <memory>
 #include <string>
+
+// rtsp_server 下有一组同名的类，两者成员布局不同。放进独立命名空间，避免链接期取错定义。
+namespace kd_rtsp_client {
 
 enum class EncodeType {
    INVALID = 0,
@@ -79,4 +82,6 @@ class LiveFrameSource : public FramedSource {
     std::string fAuxLine;
 };
 
-#endif  // CLIENT_LIVEFRAMESOURCE_H
+}  // namespace kd_rtsp_client
+
+#endif  // _CLIENT_LIVEFRAMESOURCE_H

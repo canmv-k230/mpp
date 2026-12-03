@@ -2,6 +2,8 @@
 #include <mutex>
 #include "LiveFrameSource.h"
 
+namespace kd_rtsp_client {
+
 LiveFrameSource* LiveFrameSource::createNew(UsageEnvironment &env, size_t queue_size) {
     return new LiveFrameSource(env, queue_size);
 }
@@ -165,3 +167,5 @@ void LiveFrameSource::deliverFrame() {
         }
     }
 }
+
+}  // namespace kd_rtsp_client
