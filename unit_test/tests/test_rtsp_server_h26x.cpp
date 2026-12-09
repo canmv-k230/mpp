@@ -51,8 +51,23 @@ TEST(RtspServerH264Test, ParseFrameExtractsSpsPpsAndRepeatsForIdr) {
     const timeval ref{1, 2};
 
     auto packets = probe.parseFrame(shared, data.size(), ref);
-    EXPECT_EQ(packets.size(), 5U);
+    EXPECT_EQ(packets.size(), 3U);
     EXPECT_FALSE(probe.getAuxLine().empty());
+
+    // Multi-slice IDR repeats SPS/PPS only once before the first slice.
+    const std::vector<uint8_t> multi_slice_idr = {
+        0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84,
+        0x00, 0x00, 0x00, 0x01, 0x65, 0x44, 0x22
+    };
+    auto multi = make_shared_array<uint8_t>(multi_slice_idr.size());
+    std::copy(multi_slice_idr.begin(), multi_slice_idr.end(), multi.get());
+    auto multi_packets = probe.parseFrame(multi, multi_slice_idr.size(), ref);
+    ASSERT_EQ(multi_packets.size(), 4U);
+    auto it = multi_packets.begin();
+    EXPECT_EQ(it->buffer_.get()[it->offset_] & 0x1f, 7); ++it;
+    EXPECT_EQ(it->buffer_.get()[it->offset_] & 0x1f, 8); ++it;
+    EXPECT_EQ(it->buffer_.get()[it->offset_] & 0x1f, 5); ++it;
+    EXPECT_EQ(it->buffer_.get()[it->offset_] & 0x1f, 5);
 }
 
 TEST(RtspServerH264Test, ExtractFrameHandlesMissingMarker) {
@@ -128,6 +143,105 @@ TEST(RtspServerH265Test, ParseFrameExtractsVpsSpsPpsAndRepeatsForIdr) {
     const timeval ref{3, 4};
 
     auto packets = probe.parseFrame(shared, data.size(), ref);
-    EXPECT_EQ(packets.size(), 7U);
+    EXPECT_EQ(packets.size(), 4U);
     EXPECT_FALSE(probe.getAuxLine().empty());
+
+    // Multi-slice HEVC BLA (NAL type 16 = 0x20) repeats VPS/SPS/PPS once before first slice.
+    const std::vector<uint8_t> multi_slice_bla = {
+        0x00, 0x00, 0x00, 0x01, 0x20, 0x01, 0x11, 0x22,
+        0x00, 0x00, 0x00, 0x01, 0x20, 0x01, 0x33, 0x44
+    };
+    auto multi = make_shared_array<uint8_t>(multi_slice_bla.size());
+    std::copy(multi_slice_bla.begin(), multi_slice_bla.end(), multi.get());
+    auto multi_packets = probe.parseFrame(multi, multi_slice_bla.size(), ref);
+    ASSERT_EQ(multi_packets.size(), 5U);
+    auto it = multi_packets.begin();
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 32); ++it;
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 33); ++it;
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 34); ++it;
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 16); ++it;
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 16);
+}
+
+TEST(RtspServerH264Test, ClearQueuedFramesDropsPreKeyframePFrames) {
+    UsageEnvironment env;
+    H264Probe probe(env, 8);
+    const timeval ref{5, 6};
+
+    // Prime SPS/PPS.
+    const std::vector<uint8_t> init = {
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e,
+        0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x06, 0xe2,
+        0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84
+    };
+    auto init_buf = make_shared_array<uint8_t>(init.size());
+    std::copy(init.begin(), init.end(), init_buf.get());
+    ASSERT_EQ(probe.parseFrame(init_buf, init.size(), ref).size(), 3U);
+
+    // Client connect resets queues and arms wait-for-keyframe.
+    probe.clearQueuedFrames();
+
+    // Trailing P-frame before requested IDR must be dropped without emitting SPS/PPS.
+    const std::vector<uint8_t> pframe = {0x00, 0x00, 0x00, 0x01, 0x41, 0x9a, 0x01};
+    auto p_buf = make_shared_array<uint8_t>(pframe.size());
+    std::copy(pframe.begin(), pframe.end(), p_buf.get());
+    EXPECT_TRUE(probe.parseFrame(p_buf, pframe.size(), ref).empty());
+
+    // First IDR after reset emits [SPS, PPS, IDR] once.
+    const std::vector<uint8_t> idr = {0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84};
+    auto idr_buf = make_shared_array<uint8_t>(idr.size());
+    std::copy(idr.begin(), idr.end(), idr_buf.get());
+    auto idr_pkts = probe.parseFrame(idr_buf, idr.size(), ref);
+    ASSERT_EQ(idr_pkts.size(), 3U);
+    auto it = idr_pkts.begin();
+    EXPECT_EQ(it->buffer_.get()[it->offset_] & 0x1f, 7); ++it;
+    EXPECT_EQ(it->buffer_.get()[it->offset_] & 0x1f, 8); ++it;
+    EXPECT_EQ(it->buffer_.get()[it->offset_] & 0x1f, 5);
+
+    // Subsequent P-frame passes through without repeating SPS/PPS.
+    auto p2_pkts = probe.parseFrame(p_buf, pframe.size(), ref);
+    ASSERT_EQ(p2_pkts.size(), 1U);
+    EXPECT_EQ(p2_pkts.front().buffer_.get()[p2_pkts.front().offset_] & 0x1f, 1);
+}
+
+TEST(RtspServerH265Test, ClearQueuedFramesDropsPreKeyframeTrailingSlices) {
+    UsageEnvironment env;
+    H265Probe probe(env, 8);
+    const timeval ref{7, 8};
+
+    // Prime VPS/SPS/PPS.
+    const std::vector<uint8_t> init = {
+        0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0xaa, 0xbb,
+        0x00, 0x00, 0x00, 0x01, 0x42, 0x01, 0xcc, 0xdd,
+        0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xee, 0xff,
+        0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0x12, 0x34
+    };
+    auto init_buf = make_shared_array<uint8_t>(init.size());
+    std::copy(init.begin(), init.end(), init_buf.get());
+    ASSERT_EQ(probe.parseFrame(init_buf, init.size(), ref).size(), 4U);
+
+    probe.clearQueuedFrames();
+
+    // TRAIL_R (NAL type 1 = 0x02) before requested IRAP is dropped.
+    const std::vector<uint8_t> trail = {0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x99, 0x88};
+    auto t_buf = make_shared_array<uint8_t>(trail.size());
+    std::copy(trail.begin(), trail.end(), t_buf.get());
+    EXPECT_TRUE(probe.parseFrame(t_buf, trail.size(), ref).empty());
+
+    // First IDR_W_RADL (NAL type 19 = 0x26) emits [VPS, SPS, PPS, IDR] once.
+    const std::vector<uint8_t> idr = {0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0x12, 0x34};
+    auto idr_buf = make_shared_array<uint8_t>(idr.size());
+    std::copy(idr.begin(), idr.end(), idr_buf.get());
+    auto idr_pkts = probe.parseFrame(idr_buf, idr.size(), ref);
+    ASSERT_EQ(idr_pkts.size(), 4U);
+    auto it = idr_pkts.begin();
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 32); ++it;
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 33); ++it;
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 34); ++it;
+    EXPECT_EQ((it->buffer_.get()[it->offset_] >> 1) & 0x3f, 19);
+
+    // Subsequent TRAIL_R passes through cleanly.
+    auto t2_pkts = probe.parseFrame(t_buf, trail.size(), ref);
+    ASSERT_EQ(t2_pkts.size(), 1U);
+    EXPECT_EQ((t2_pkts.front().buffer_.get()[t2_pkts.front().offset_] >> 1) & 0x3f, 1);
 }

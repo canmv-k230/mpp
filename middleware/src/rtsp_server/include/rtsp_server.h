@@ -55,6 +55,8 @@ class KdRtspServer {
     void DeInit();
 
     int CreateSession(const std::string &session_name, const SessionAttr &session_attr);
+    // SendAudioData and SendVideoData use the same microsecond timeline.
+    int CreateTimedSession(const std::string &session_name, const SessionAttr &session_attr);
     int DestroySession(const std::string &session_name);
     char* GetRtspUrl(const std::string &session_name);
     // Number of clients currently streaming this session. Returns 0 both when

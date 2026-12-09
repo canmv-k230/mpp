@@ -92,7 +92,7 @@ private:
   u_int8_t fStreamChannelId, fSizeByte1;
   Boolean fReadErrorOccurred, fDeleteMyselfNext, fAreInReadHandlerLoop;
   u_int8_t* fPendingWrite;
-  unsigned fPendingWriteSize, fPendingWriteOffset, fNumDroppedFrames;
+  unsigned fPendingWriteSize, fPendingWriteOffset, fPendingWriteCapacity;
   enum { AWAITING_DOLLAR, AWAITING_STREAM_CHANNEL_ID, AWAITING_SIZE1, AWAITING_SIZE2, AWAITING_PACKET_DATA } fTCPReadingState;
 };
 
@@ -356,9 +356,7 @@ Boolean RTPInterface::sendRTPorRTCPPacketOverTCP(u_int8_t* packet, unsigned pack
   fprintf(stderr, "sendRTPorRTCPPacketOverTCP: %d bytes over channel %d (socket %d)\n",
 	  packetSize, streamChannelId, socketNum); fflush(stderr);
 #endif
-  // Send the interleaved header and RTP/RTCP payload as one write. This lets
-  // SocketDescriptor safely drop a complete packet when the TCP send buffer
-  // is full, or defer the remainder when lwIP accepts only a partial write.
+  // Queue the header and payload together across all channels on this socket.
   if (packetSize > 0xFFFF) return False;
 
   unsigned framedPacketSize = packetSize + 4;
@@ -394,48 +392,53 @@ Boolean RTPInterface::sendRTPorRTCPPacketOverTCP(u_int8_t* packet, unsigned pack
 
 Boolean SocketDescriptor::sendInterleavedFrame(u_int8_t const* data,
 					       unsigned dataSize) {
-  // A previous interleaved frame was only partially accepted. The remainder
-  // must stay next in the TCP byte stream, so drop this complete RTP/RTCP
-  // packet and let the writable-socket callback finish the previous one.
-  if (fPendingWrite != NULL) {
-    ++fNumDroppedFrames;
-    return True;
-  }
-
-  int sendResult;
-  do {
-    sendResult = (fTLSState != NULL && fTLSState->isNeeded)
-      ? fTLSState->write((char const*)data, dataSize)
-      : send(fOurSocketNum, (char const*)data, dataSize, 0/*flags*/);
-  } while (sendResult < 0 && fEnv.getErrno() == EINTR);
-
-  if (sendResult == (int)dataSize) return True;
-
-  int const errorNumber = fEnv.getErrno();
-  if (sendResult < 0) {
-    if (errorNumber == EAGAIN || errorNumber == EWOULDBLOCK) {
-      // No byte was accepted, so dropping this complete interleaved frame is
-      // equivalent to normal RTP packet loss and cannot desynchronize RTSP.
-      return True;
+  if (fReadErrorOccurred) return False;
+  unsigned const pending = fPendingWriteSize - fPendingWriteOffset;
+  if (pending == 0) {
+    int n;
+    do {
+      n = (fTLSState != NULL && fTLSState->isNeeded)
+        ? fTLSState->write((char const*)data, dataSize)
+        : send(fOurSocketNum, (char const*)data, dataSize, 0);
+    } while (n < 0 && fEnv.getErrno() == EINTR);
+    if (n == (int)dataSize) return True;
+    if (n > 0) {
+      data += n;
+      dataSize -= n;
+    } else {
+      int const errorNumber = fEnv.getErrno();
+      if (n == 0 || (errorNumber != EAGAIN && errorNumber != EWOULDBLOCK)) {
+        handleWriteError(n, errorNumber);
+        return False;
+      }
     }
-    handleWriteError(sendResult, errorNumber);
-    return False;
   }
 
-  if (sendResult == 0) {
-    handleWriteError(sendResult, errorNumber);
+  // Short writes/EAGAIN are common during IDR bursts. Losing even one FU-A
+  // packet corrupts the picture. Disconnect a persistently slow client instead.
+  unsigned const limit = 1024 * 1024;
+  if (dataSize > limit - pending) {
+    handleWriteError(-1, ENOBUFS);
     return False;
   }
-
-  // lwIP nonblocking send() may accept only the current tcp_sndbuf space.
-  // Keep the unsent tail and finish it when select() reports the socket
-  // writable. Blocking here would stop the live555 event loop from reading
-  // ACK-driven socket state and servicing other clients.
-  fPendingWriteSize = dataSize - (unsigned)sendResult;
-  fPendingWriteOffset = 0;
-  fPendingWrite = new u_int8_t[fPendingWriteSize];
-  memmove(fPendingWrite, &data[sendResult], fPendingWriteSize);
-  updateBackgroundHandling();
+  if (fPendingWriteCapacity - fPendingWriteSize < dataSize) {
+    if (fPendingWriteCapacity < pending + dataSize) {
+      unsigned capacity = fPendingWriteCapacity ? fPendingWriteCapacity : 4096;
+      while (capacity < pending + dataSize) capacity *= 2;
+      u_int8_t* buf = new u_int8_t[capacity];
+      if (pending) memmove(buf, fPendingWrite + fPendingWriteOffset, pending);
+      delete[] fPendingWrite;
+      fPendingWrite = buf;
+      fPendingWriteCapacity = capacity;
+    } else {
+      memmove(fPendingWrite, fPendingWrite + fPendingWriteOffset, pending);
+    }
+    fPendingWriteSize = pending;
+    fPendingWriteOffset = 0;
+  }
+  memmove(fPendingWrite + fPendingWriteSize, data, dataSize);
+  fPendingWriteSize += dataSize;
+  if (pending == 0) updateBackgroundHandling();
   return True;
 }
 
@@ -444,7 +447,7 @@ SocketDescriptor::SocketDescriptor(UsageEnvironment& env, int socketNum, TLSStat
     fSubChannelHashTable(HashTable::create(ONE_WORD_HASH_KEYS)),
    fServerRequestAlternativeByteHandler(NULL), fServerRequestAlternativeByteHandlerClientData(NULL),
    fReadErrorOccurred(False), fDeleteMyselfNext(False), fAreInReadHandlerLoop(False),
-   fPendingWrite(NULL), fPendingWriteSize(0), fPendingWriteOffset(0), fNumDroppedFrames(0),
+   fPendingWrite(NULL), fPendingWriteSize(0), fPendingWriteOffset(0), fPendingWriteCapacity(0),
    fTCPReadingState(AWAITING_DOLLAR) {
 }
 
@@ -509,13 +512,13 @@ void SocketDescriptor::updateBackgroundHandling() {
   // reads while an outbound tail is pending fills the receive window, the
   // server blocks in write, and that write then times out.
   int conditionSet = SOCKET_EXCEPTION | SOCKET_READABLE;
-  if (fPendingWrite != NULL) conditionSet |= SOCKET_WRITABLE;
+  if (fPendingWriteSize != 0) conditionSet |= SOCKET_WRITABLE;
   fEnv.taskScheduler().setBackgroundHandling(fOurSocketNum, conditionSet,
 					      handler, this);
 }
 
 Boolean SocketDescriptor::flushPendingWrite() {
-  while (fPendingWrite != NULL) {
+  while (fPendingWriteSize != 0) {
     unsigned const bytesRemaining = fPendingWriteSize - fPendingWriteOffset;
     int sendResult = (fTLSState != NULL && fTLSState->isNeeded)
       ? fTLSState->write((char const*)&fPendingWrite[fPendingWriteOffset], bytesRemaining)
@@ -526,16 +529,12 @@ Boolean SocketDescriptor::flushPendingWrite() {
       fPendingWriteOffset += (unsigned)sendResult;
       if (fPendingWriteOffset < fPendingWriteSize) continue;
 
-      delete[] fPendingWrite;
-      fPendingWrite = NULL;
       fPendingWriteSize = fPendingWriteOffset = 0;
-#ifdef DEBUG_SEND
-      if (fNumDroppedFrames > 0) {
-	fprintf(stderr, "SocketDescriptor(socket %d): resumed TCP output after dropping %u packets\n",
-		fOurSocketNum, fNumDroppedFrames);
+      if (fPendingWriteCapacity > 64 * 1024) {
+        delete[] fPendingWrite;
+        fPendingWrite = NULL;
+        fPendingWriteCapacity = 0;
       }
-#endif
-      fNumDroppedFrames = 0;
       updateBackgroundHandling();
       return True;
     }

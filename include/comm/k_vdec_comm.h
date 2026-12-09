@@ -78,7 +78,7 @@ typedef struct
 typedef struct
 {
     k_bool end_of_stream;     /*eos flag for this vb*/
-    k_u64 pts;                /*pts for this vb*/
+    k_u64 pts;                /**< Input presentation timestamp in milliseconds. */
     k_u32 len;                /*length for this vb*/
     k_u64 phy_addr;           /*physics address for this vb*/
 } k_vdec_stream;
@@ -99,7 +99,7 @@ typedef struct
     k_vdec_dec_err dec_err;      /*decode error*/
     k_u32 width;                 /*decoded picture width*/
     k_u32 height;                /*decoded picture height*/
-    k_u64 latest_frame_pts;      /*latest pts for decoded frame*/
+    k_u64 latest_frame_pts;      /**< Decoded presentation timestamp in 90 kHz ticks. */
     k_bool end_of_stream;        /*eos for this channel */
 } k_vdec_chn_status;
 

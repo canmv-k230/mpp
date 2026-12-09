@@ -48,7 +48,10 @@ class KdRtspClient {
     int Open(const char *url);
     void Close();
 
+    // Send backchannel audio data. Legacy millisecond timestamp (0 uses wall clock).
     int SendAudioData(const uint8_t *data, size_t size, uint64_t timestamp);
+    // Send backchannel audio data with an explicit microsecond timestamp (0 uses wall clock).
+    int SendAudioDataUs(const uint8_t *data, size_t size, uint64_t timestamp_us);
 
   private:
     KdRtspClient(const KdRtspClient &) = delete;

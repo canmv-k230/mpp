@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <time.h>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -23,6 +24,7 @@
 #include "k_vb_comm.h"
 #include "mpi_vb_api.h"
 #include "mpi_vdec_api.h"
+#include "mpi_vo_api.h"
 #include "vo_cfg.h"
 
 #define AUDIO_PERSEC_DIV_NUM 25
@@ -57,6 +59,7 @@ public:
              k_vicap_mipi_lane_pref lane_pref);
     int Init();
     int Deinit();
+    int SetPlaybackAvSync(bool enable);
 
     int CreateAiAEnc(IOnAEncData *on_aenc_data);
     int DestroyAiAEnc();
@@ -94,6 +97,7 @@ private:
     k_s32 kd_sample_ao_stop(k_u32 dev, k_u32 chn);
 
     static void *venc_stream_threads(void *arg);
+    static void *present_video(void *arg);
     k_s32 kd_sample_venc_init(k_u32 chn_num, k_venc_chn_attr *pst_venc_attr);
 
 private:
@@ -130,7 +134,9 @@ private:
     k_u32 ao_dev_{0};
     k_u32 ao_chn_{0};
     bool ao_initialized{false};
-    bool adec_ao_started_{false};
+    k_u32 audio_input_pool_{VB_INVALID_POOLID};
+    k_u32 audio_input_limit_{0};
+    std::atomic<bool> adec_ao_started_{false};
     k_handle adec_handle_{0};
     IOnAEncData *on_aenc_data_{nullptr};
     std::mutex ai_aenc_mutex_;
@@ -151,6 +157,12 @@ private:
     bool vdec_vo_started_{false};
     bool vdec_data_feed_{false};
     std::atomic<bool> vo_cfg_done_{false};
+    bool playback_avsync_{false};
+    std::atomic<bool> present_running_{false};
+    std::atomic<bool> present_draining_{false};
+    std::atomic<bool> vdec_eos_seen_{false};
+    std::atomic<bool> present_eos_reached_{false};
+    pthread_t present_tid_{};
 };
 
 static void *_sys_mmap(k_u64 phys_addr, k_u32 size)
@@ -602,9 +614,12 @@ int KdMedia::Impl::CreateADecAo()
     k_s32 ret;
 
     std::unique_lock<std::mutex> lck(adec_ao_mutex_);
+    if (ao_initialized)
+        return 0;
     k_aio_dev_attr aio_dev_attr;
     memset(&aio_dev_attr, 0, sizeof(aio_dev_attr));
     aio_dev_attr.audio_type = KD_AUDIO_OUTPUT_TYPE_I2S;
+    aio_dev_attr.avsync = playback_avsync_ ? K_TRUE : K_FALSE;
     aio_dev_attr.kd_audio_attr.i2s_attr.sample_rate = config_.audio_samplerate;
     aio_dev_attr.kd_audio_attr.i2s_attr.bit_width = KD_AUDIO_BIT_WIDTH_16;
     aio_dev_attr.kd_audio_attr.i2s_attr.chn_cnt = 2;
@@ -634,6 +649,19 @@ int KdMedia::Impl::CreateADecAo()
     }
 
     memset(&audio_stream_, 0, sizeof(audio_stream_));
+    k_vb_pool_config pool = {};
+    // ADEC allocates eight PCM bytes per point; G.711 expands each byte to two.
+    pool.blk_size = adec_chn_attr.point_num_per_frame * 4;
+    pool.blk_cnt = 1;
+    pool.mode = VB_REMAP_MODE_NOCACHE;
+    audio_input_pool_ = kd_mpi_vb_create_pool(&pool);
+    if (audio_input_pool_ == VB_INVALID_POOLID) {
+        kd_mpi_adec_destroy_chn(adec_handle_);
+        audio_input_limit_ = 0;
+        return -1;
+    }
+    audio_input_limit_ = pool.blk_size;
+    ao_initialized = true;
     return 0;
 }
 
@@ -663,6 +691,10 @@ int KdMedia::Impl::DestroyADecAo()
 {
     k_s32 ret;
     std::unique_lock<std::mutex> lck(adec_ao_mutex_);
+    if (!ao_initialized)
+        return 0;
+    if (adec_ao_started_)
+        return -1;
     ret = kd_mpi_adec_destroy_chn(adec_handle_);
     if (ret != K_SUCCESS)
     {
@@ -676,6 +708,10 @@ int KdMedia::Impl::DestroyADecAo()
         _sys_munmap(audio_stream_.phys_addr, audio_stream_.stream, audio_stream_.len);
         memset(&audio_stream_, 0, sizeof(audio_stream_));
     }
+    kd_mpi_vb_destory_pool(audio_input_pool_);
+    audio_input_pool_ = VB_INVALID_POOLID;
+    audio_input_limit_ = 0;
+    ao_initialized = false;
     return 0;
 }
 
@@ -848,16 +884,14 @@ int KdMedia::Impl::StopADecAo()
     return 0;
 }
 
-static k_s32 kd_sample_sys_get_vb_block(k_u32 *pool_id, k_u64 *phys_addr, k_u64 blk_size, const char *mmz_name)
+static k_s32 kd_sample_sys_get_vb_block(k_u32 pool_id, k_u64 *phys_addr, k_u64 blk_size, const char *mmz_name)
 {
     k_vb_blk_handle handle;
     k_u64 get_phys_addr;
-    k_u32 get_pool_id;
 
-    handle = kd_mpi_vb_get_block(VB_INVALID_POOLID, blk_size, mmz_name);
+    handle = kd_mpi_vb_get_block(pool_id, blk_size, mmz_name);
     if (handle == VB_INVALID_HANDLE)
     {
-        printf("kd_mpi_vb_get_block get failed\n");
         return K_FAILED;
     }
 
@@ -865,28 +899,20 @@ static k_s32 kd_sample_sys_get_vb_block(k_u32 *pool_id, k_u64 *phys_addr, k_u64 
     if (get_phys_addr == 0)
     {
         printf("kd_mpi_vb_handle_to_phyaddr failed\n");
+        kd_mpi_vb_release_block(handle);
         return K_FAILED;
     }
 
-    get_pool_id = kd_mpi_vb_handle_to_pool_id(handle);
-    if (get_pool_id == VB_INVALID_POOLID)
-    {
-        printf("kd_mpi_vb_handle_to_pool_id failed\n");
-        return K_FAILED;
-    }
-#if 0
-    get_virt_addr = kd_mpi_sys_mmap(get_phys_addr, blk_size);
-#endif
     *phys_addr = get_phys_addr;
-    *pool_id = get_pool_id;
 
     return K_SUCCESS;
 }
 
 int KdMedia::Impl::SendAudioData(const uint8_t *data, size_t size, uint64_t timestamp_ms)
 {
-    k_s32 ret = 0;
     std::unique_lock<std::mutex> lck(adec_ao_mutex_);
+    if (!adec_ao_started_ || !data || !size || size > audio_input_limit_)
+        return -1;
     if (audio_stream_.len != size)
     {
         if (audio_stream_.len)
@@ -895,10 +921,13 @@ int KdMedia::Impl::SendAudioData(const uint8_t *data, size_t size, uint64_t time
             _sys_munmap(audio_stream_.phys_addr, audio_stream_.stream, audio_stream_.len);
             memset(&audio_stream_, 0, sizeof(audio_stream_));
         }
-        k_u32 pool_id;
-        ret = kd_sample_sys_get_vb_block(&pool_id, &audio_stream_.phys_addr, size, NULL);
-        // check result, TODO
+        if (kd_sample_sys_get_vb_block(audio_input_pool_, &audio_stream_.phys_addr, size, NULL) != K_SUCCESS)
+            return -1;
         audio_stream_.stream = _sys_mmap(audio_stream_.phys_addr, size);
+        if (!audio_stream_.stream) {
+            kd_sample_sys_release_vb_block(audio_stream_.phys_addr, size);
+            return -1;
+        }
         audio_stream_.len = size;
     }
 
@@ -906,8 +935,7 @@ int KdMedia::Impl::SendAudioData(const uint8_t *data, size_t size, uint64_t time
     audio_stream_.time_stamp = timestamp_ms;
     audio_stream_.seq++;
 
-    kd_mpi_adec_send_stream(adec_handle_, &audio_stream_, K_TRUE);
-    return ret;
+    return kd_mpi_adec_send_stream(adec_handle_, &audio_stream_, K_TRUE);
 }
 
 k_s32 KdMedia::Impl::kd_sample_venc_init(k_u32 chn_num, k_venc_chn_attr *pst_venc_attr)
@@ -1557,6 +1585,7 @@ int KdMedia::Impl::DestroyVDecVo()
     kd_mpi_vdec_destroy_chn(vdec_chn_id_);
     kd_mpi_vdec_detach_vb_pool(vdec_chn_id_);
     vo_layer_deinit();
+    vo_cfg_done_ = false;
     vo_deinit();
     DestroyVdecVBPool();
 
@@ -1602,6 +1631,130 @@ static k_s32 kd_sample_vdec_unbind_vo(k_u32 chn_num, k_u32 vo_dev, k_u32 vo_chn)
     return ret;
 }
 
+static k_u64 monotonic_now_us()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<k_u64>(ts.tv_sec) * 1000000ULL +
+           static_cast<k_u64>(ts.tv_nsec) / 1000ULL;
+}
+
+void *KdMedia::Impl::present_video(void *arg)
+{
+    auto *self = static_cast<KdMedia::Impl *>(arg);
+    constexpr k_u64 kAudioStallFallbackUs = 120000ULL;
+    bool displayed_any = false;
+    bool have_audio_pts = false;
+    k_u64 last_audio_pts = 0;
+    k_u64 last_audio_advance_us = 0;
+    bool have_wall_base = false;
+    k_u64 wall_base_us = 0;
+    k_u64 pts_base_us = 0;
+    k_u64 wait_start_us = monotonic_now_us();
+    k_u64 last_vo_error_us = 0;
+
+    while (self->present_running_) {
+        k_video_frame_info frame = {};
+        k_vdec_supplement_info extra = {};
+        const bool eos_before_get = self->vdec_eos_seen_.load(std::memory_order_acquire);
+        k_s32 get_ret = kd_mpi_vdec_get_frame(self->vdec_chn_id_, &frame, &extra, 50);
+        if (get_ret != K_SUCCESS) {
+            if (eos_before_get && get_ret != K_ERR_VDEC_BUSY) {
+                self->present_eos_reached_.store(true, std::memory_order_release);
+                break;
+            }
+            continue;
+        }
+        if (!extra.is_valid_frame) {
+            kd_mpi_vdec_release_frame(self->vdec_chn_id_, &frame);
+            if (extra.end_of_stream)
+                self->present_eos_reached_.store(true, std::memory_order_release);
+            continue;
+        }
+
+        if (!self->vo_cfg_done_) {
+            k_s32 ret = vo_layer_init(frame.v_frame.width, frame.v_frame.height);
+            self->vo_cfg_done_ = (ret == K_SUCCESS);
+            if (!self->vo_cfg_done_) {
+                const k_u64 now_us = monotonic_now_us();
+                if (!last_vo_error_us || now_us - last_vo_error_us >= 1000000) {
+                    printf("KdMedia: VO layer init failed for %ux%u (%d)\n",
+                           frame.v_frame.width, frame.v_frame.height, ret);
+                    last_vo_error_us = now_us;
+                }
+            }
+        }
+
+        /* Cap the wait so a stalled or ended audio stream cannot exhaust VDEC's pool. */
+        bool handled = false;
+        for (unsigned i = 0;
+             self->present_running_ && !self->present_draining_ && self->vo_cfg_done_ && i < 250;
+             ++i) {
+            const k_u64 now_us = monotonic_now_us();
+            k_u64 audio_pts = 0;
+            const bool audio_ok = (kd_mpi_ao_get_play_pts(&audio_pts) == K_SUCCESS);
+            if (audio_ok) {
+                if (!have_audio_pts || audio_pts > last_audio_pts) {
+                    have_audio_pts = true;
+                    last_audio_pts = audio_pts;
+                    last_audio_advance_us = now_us;
+                    wall_base_us = now_us;
+                    pts_base_us = audio_pts;
+                    have_wall_base = true;
+                }
+                if (audio_pts >= frame.v_frame.pts) {
+                    if (!displayed_any || audio_pts - frame.v_frame.pts <= 80000) {
+                        kd_mpi_vo_insert_frame(BIND_VO_LAYER, &frame);
+                        displayed_any = true;
+                    }
+                    handled = true;
+                    break;
+                }
+            }
+
+            /* When audio has ended or stopped advancing (e.g. silent video tail),
+             * fall back to 1x monotonic wall-clock pacing instead of hitting the
+             * 500 ms cap on every subsequent video frame. */
+            const bool audio_stalled =
+                (have_audio_pts && (now_us - last_audio_advance_us >= kAudioStallFallbackUs)) ||
+                (!have_audio_pts && (now_us - wait_start_us >= kAudioStallFallbackUs));
+            if (audio_stalled) {
+                if (!have_wall_base || frame.v_frame.pts < pts_base_us) {
+                    wall_base_us = now_us;
+                    pts_base_us = frame.v_frame.pts;
+                    have_wall_base = true;
+                }
+                const k_u64 effective_pts = pts_base_us + (now_us - wall_base_us);
+                if (effective_pts >= frame.v_frame.pts) {
+                    kd_mpi_vo_insert_frame(BIND_VO_LAYER, &frame);
+                    displayed_any = true;
+                    handled = true;
+                    break;
+                }
+            }
+            usleep(2000);
+        }
+        /* If audio never arrived, finished first, or audio is already stopped, show the frame. */
+        if (!handled && self->present_running_ && self->vo_cfg_done_) {
+            kd_mpi_vo_insert_frame(BIND_VO_LAYER, &frame);
+            displayed_any = true;
+        }
+        kd_mpi_vdec_release_frame(self->vdec_chn_id_, &frame);
+        if (extra.end_of_stream)
+            self->present_eos_reached_.store(true, std::memory_order_release);
+    }
+    return nullptr;
+}
+
+int KdMedia::Impl::SetPlaybackAvSync(bool enable)
+{
+    std::scoped_lock lock(adec_ao_mutex_, vdec_vo_mutex_);
+    if (ao_initialized || vdec_vo_created_)
+        return -1;
+    playback_avsync_ = enable;
+    return 0;
+}
+
 int KdMedia::Impl::StartVDecVo()
 {
     std::unique_lock<std::mutex> lck(vdec_vo_mutex_);
@@ -1615,7 +1768,20 @@ int KdMedia::Impl::StartVDecVo()
         printf("KdMedia::StartVDecVo() : kd_mpi_vdec_start_chn failed, ret = %d\n", ret);
         return -1;
     }
-    kd_sample_vdec_bind_vo(vdec_chn_id_, 0, BIND_VO_LAYER);
+    if (playback_avsync_) {
+        present_draining_ = false;
+        vdec_eos_seen_.store(false, std::memory_order_release);
+        present_eos_reached_.store(false, std::memory_order_release);
+        present_running_ = true;
+        if (pthread_create(&present_tid_, nullptr, present_video, this) != 0) {
+            present_running_ = false;
+            kd_mpi_vdec_stop_chn(vdec_chn_id_);
+            return -1;
+        }
+    } else if (kd_sample_vdec_bind_vo(vdec_chn_id_, 0, BIND_VO_LAYER) != K_SUCCESS) {
+        kd_mpi_vdec_stop_chn(vdec_chn_id_);
+        return -1;
+    }
     vdec_data_feed_ = false;
     vdec_vo_started_ = true;
     return 0;
@@ -1629,29 +1795,57 @@ int KdMedia::Impl::StopVDecVo()
         return 0;
     }
 
+    if (playback_avsync_ && !adec_ao_started_) {
+        present_draining_ = true;
+    }
+
     if (vdec_data_feed_)
     {
         lck.unlock();
-        SendVideoData(nullptr, 0, 0);
+        int eos_ret = SendVideoData(nullptr, 0, 0);
         lck.lock();
-        k_vdec_chn_status status;
-        while (1)
+        if (!vdec_vo_started_)
         {
-            k_s32 ret = kd_mpi_vdec_query_status(vdec_chn_id_, &status);
-            if (ret != K_SUCCESS)
+            return 0;
+        }
+        if (eos_ret != 0)
+        {
+            printf("KdMedia::StopVDecVo() : SendVideoData EOS failed, ret = %d\n", eos_ret);
+        }
+        else
+        {
+            k_vdec_chn_status status;
+            bool vdec_eos = false;
+            for (unsigned attempt = 0; attempt < 250; ++attempt)
             {
-                printf("KdMedia::StopVDecVo() : kd_mpi_vdec_query_status failed, ret = %d\n", ret);
-                return -1;
+                if (!vdec_eos) {
+                    k_s32 ret = kd_mpi_vdec_query_status(vdec_chn_id_, &status);
+                    if (ret != K_SUCCESS)
+                    {
+                        printf("KdMedia::StopVDecVo() : kd_mpi_vdec_query_status failed, ret = %d\n", ret);
+                        break;
+                    }
+                    if (status.end_of_stream)
+                    {
+                        vdec_eos = true;
+                        vdec_eos_seen_.store(true, std::memory_order_release);
+                        printf("KdMedia::StopVDecVo() : EOS done\n");
+                    }
+                }
+                if (vdec_eos && (!playback_avsync_ || present_eos_reached_.load(std::memory_order_acquire)))
+                    break;
+                usleep(10000);
             }
-            if (status.end_of_stream)
-            {
-                printf("KdMedia::StopVDecVo() : EOS done\n");
-                break;
-            }
-            sleep(1);
         }
     }
-    kd_sample_vdec_unbind_vo(vdec_chn_id_, 0, BIND_VO_LAYER);
+    if (playback_avsync_) {
+        present_draining_ = true;
+        present_running_ = false;
+        pthread_join(present_tid_, nullptr);
+        vdec_eos_seen_.store(false, std::memory_order_release);
+    } else {
+        kd_sample_vdec_unbind_vo(vdec_chn_id_, 0, BIND_VO_LAYER);
+    }
     kd_mpi_vdec_stop_chn(vdec_chn_id_);
     vdec_vo_started_ = false;
     return 0;
@@ -1666,7 +1860,6 @@ static k_s32 kd_sample_sys_get_vb_block_from_pool_id(k_u32 pool_id, k_u64 *phys_
     handle = kd_mpi_vb_get_block(pool_id, blk_size, mmz_name);
     if (handle == VB_INVALID_HANDLE)
     {
-        printf("kd_mpi_vb_get_block get failed\n");
         return K_FAILED;
     }
 
@@ -1687,6 +1880,8 @@ int KdMedia::Impl::SendVideoData(const uint8_t *data, size_t size, uint64_t time
     std::unique_lock<std::mutex> lck(vdec_vo_mutex_);
     if (!vdec_vo_started_)
         return 0;
+    if (size > vdec_params_.input_buf_size || (size && !data))
+        return -1;
 
     k_vdec_stream stream;
     memset(&stream, 0, sizeof(stream));
@@ -1694,13 +1889,13 @@ int KdMedia::Impl::SendVideoData(const uint8_t *data, size_t size, uint64_t time
     stream.pts = timestamp_ms;
     stream.end_of_stream = (data && size) ? K_FALSE : K_TRUE;
 
-    int count = 10;
+    int count = 100;
     while (1)
     {
         k_s32 ret = kd_sample_sys_get_vb_block_from_pool_id(input_pool_id_, &stream.phy_addr, vdec_params_.input_buf_size, NULL);
         if (ret != K_SUCCESS)
         {
-            if (count < 0)
+            if (count-- <= 0)
             {
                 printf("KdMedia::SendVideoData() : FAILED, get vb timeout\n");
                 return -1;
@@ -1708,6 +1903,8 @@ int KdMedia::Impl::SendVideoData(const uint8_t *data, size_t size, uint64_t time
             lck.unlock();
             usleep(30000);
             lck.lock();
+            if (!vdec_vo_started_)
+                return -1;
             continue;
         }
         break;
@@ -1723,7 +1920,7 @@ int KdMedia::Impl::SendVideoData(const uint8_t *data, size_t size, uint64_t time
     if (data && size)
         memcpy(virt_addr, data, size);
 
-    k_s32 ret = kd_mpi_vdec_send_stream(vdec_chn_id_, &stream, -1);
+    k_s32 ret = kd_mpi_vdec_send_stream(vdec_chn_id_, &stream, playback_avsync_ ? 500 : -1);
     _sys_munmap(stream.phy_addr, virt_addr, vdec_params_.input_buf_size);
     kd_sample_sys_release_vb_block(stream.phy_addr, vdec_params_.input_buf_size);
     if (ret != K_SUCCESS)
@@ -1735,7 +1932,7 @@ int KdMedia::Impl::SendVideoData(const uint8_t *data, size_t size, uint64_t time
         vdec_data_feed_ = true;
 
     // init vo layer
-    if (!vo_cfg_done_)
+    if (!playback_avsync_ && !vo_cfg_done_)
     {
         k_vdec_chn_status status;
         k_s32 ret = kd_mpi_vdec_query_status(vdec_chn_id_, &status);
@@ -1756,6 +1953,11 @@ int KdMedia::Impl::SendVideoData(const uint8_t *data, size_t size, uint64_t time
 
 KdMedia::KdMedia() : impl_(std::make_unique<Impl>()) {}
 KdMedia::~KdMedia() {}
+
+int KdMedia::SetPlaybackAvSync(bool enable)
+{
+    return impl_->SetPlaybackAvSync(enable);
+}
 
 int KdMedia::DetectSensor(k_vicap_sensor_type* sensor_type)
 {

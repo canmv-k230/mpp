@@ -44,6 +44,9 @@ extern "C" {
 #include "k_type.h"
 #include "k_ao_comm.h"
 
+/** Return the last completed playback period's end PTS in microseconds. */
+k_s32 kd_mpi_ao_get_play_pts(k_u64 *pts);
+
 
 /**
  * @brief Set device attributes of the AO

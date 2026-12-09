@@ -42,6 +42,35 @@ passing them does not validate a real camera, encoder or RTSP connection.
 Integration placeholders in `tests/test_integration_scaffold.cpp` are disabled
 TODOs, not completed coverage. See [TEST_SUGGESTIONS.md](TEST_SUGGESTIONS.md).
 
+## MP4 timing
+
+Run this integration test from the MPP repository root. Set `FFMPEG_ROOT` to a
+native build of the bundled FFmpeg sources, configured with MOV demuxing, MP4
+muxing, the file protocol, H.264 decoding, and the H.264 Annex B and extradata
+filters. The `ffmpeg` CLI used to generate the fixture may be a separate build.
+
+```sh
+ffmpeg -y -f lavfi -i testsrc2=s=320x240:r=10:d=1 -c:v libx264 -bf 2 /tmp/avsync-in.mp4
+c++ -std=c++17 -Wno-deprecated-declarations -I"$FFMPEG_ROOT" \
+    -Imiddleware/src/mp4_format/include unit_test/tests/test_mp4_timing.cc \
+    middleware/src/mp4_format/src/mp4_format.cc \
+    -L"$FFMPEG_ROOT/libavformat" -L"$FFMPEG_ROOT/libavcodec" -L"$FFMPEG_ROOT/libavutil" \
+    -lavformat -lavcodec -lavutil -lm -lz -pthread -o /tmp/test_mp4_timing
+/tmp/test_mp4_timing /tmp/avsync-in.mp4 /tmp/avsync-out.mp4
+/tmp/test_mp4_timing /tmp/avsync-in.mp4 /tmp/avsync-frag.mp4 --fragmented
+```
+
+The test writes audio before the video headers, then checks the track offset,
+reordered video PTS, and separate DTS by reading the muxed packets back.
+
+For the RTSP shared clock, run:
+
+```sh
+c++ -std=c++17 -pthread -Imiddleware/src/rtsp_server \
+    unit_test/tests/test_rtsp_media_clock.cc -o /tmp/test_rtsp_media_clock
+/tmp/test_rtsp_media_clock
+```
+
 ## Connector tests
 
 Run with Python 3 and a host C compiler with AddressSanitizer and

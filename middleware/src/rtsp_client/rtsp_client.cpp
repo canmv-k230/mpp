@@ -1072,6 +1072,7 @@ class KdRtspClient::Impl {
     void Close();
 
     int SendAudioData(const uint8_t *data, size_t size, uint64_t timestamp);
+    int SendAudioDataUs(const uint8_t *data, size_t size, uint64_t timestamp_us);
 
   private:
     Impl(const Impl &) = delete;
@@ -1178,6 +1179,15 @@ int KdRtspClient::Impl::SendAudioData(const uint8_t *data, size_t size, uint64_t
   return -1;
 }
 
+int KdRtspClient::Impl::SendAudioDataUs(const uint8_t *data, size_t size, uint64_t timestamp_us) {
+  std::unique_lock<std::mutex> lck(mutex_);
+  if (g711_source_) {
+    ((G711LiveFrameSource*)g711_source_)->pushDataUs(data, size, timestamp_us);
+    return 0;
+  }
+  return -1;
+}
+
 
 KdRtspClient::KdRtspClient() : impl_(std::make_unique<Impl>()) {}
 KdRtspClient::~KdRtspClient() {}
@@ -1200,4 +1210,8 @@ void KdRtspClient::Close() {
 
 int KdRtspClient::SendAudioData(const uint8_t *data, size_t size, uint64_t timestamp) {
   return impl_->SendAudioData(data, size, timestamp);
+}
+
+int KdRtspClient::SendAudioDataUs(const uint8_t *data, size_t size, uint64_t timestamp_us) {
+  return impl_->SendAudioDataUs(data, size, timestamp_us);
 }

@@ -42,6 +42,7 @@ struct SessionInfo {
     StreamReplicator *g711_replicator = nullptr;
     // backchannel
     std::shared_ptr<IOnData> back_channel = nullptr;
+    std::shared_ptr<SessionMediaClock> media_clock;
     // clients currently in PLAY, deduped by clientSessionId
     std::set<unsigned> active_clients;
 };
@@ -72,7 +73,7 @@ class KdRtspServer::Impl {
     int Init(Port port = 8554, IOnBackChannel *back_channel = nullptr, IOnClientEvent *client_event = nullptr);
     void DeInit();
 
-    int CreateSession(const std::string &session_name, const SessionAttr &session_attr);
+    int CreateSession(const std::string &session_name, const SessionAttr &session_attr, bool shared_pts_us);
     int DestroySession(const std::string &session_name);
     char* GetRtspUrl(const std::string &session_name);
     size_t GetClientCount(const std::string &session_name);
@@ -153,7 +154,7 @@ void KdRtspServer::Impl::DeInit() {
     client_event_ = nullptr;
 }
 
-int KdRtspServer::Impl::CreateSession(const std::string &session_name, const SessionAttr &session_attr) {
+int KdRtspServer::Impl::CreateSession(const std::string &session_name, const SessionAttr &session_attr, bool shared_pts_us) {
     if (!env_ || !rtspServer_) {
         return -1;
     }
@@ -207,6 +208,13 @@ int KdRtspServer::Impl::CreateSession(const std::string &session_name, const Ses
     if (session_attr.with_audio_backchannel) {
         std::cout << "with_audio_backchannel" << std::endl;
         info.back_channel = std::make_shared<OnBackChannel>(session_name, back_channel_);
+    }
+    if (shared_pts_us) {
+        auto clock = std::make_shared<SessionMediaClock>();
+        info.media_clock = clock;
+        if (info.h26x_source) info.h26x_source->setMediaClock(clock);
+        if (info.jpeg_source) info.jpeg_source->setMediaClock(clock);
+        if (info.g711_source) info.g711_source->setMediaClock(clock);
     }
 
     // create SMS and subsessions
@@ -305,6 +313,20 @@ void KdRtspServer::Impl::OnSubsessionStream(const std::string &session_name, uns
             changed = clients.erase(clientSessionId) > 0;
         }
         count = clients.size();
+        if (changed && ((entering && count == 1) || (!entering && count == 0))) {
+            if (iter->second.media_clock) {
+                iter->second.media_clock->Reset();
+            }
+            if (iter->second.h26x_source) {
+                iter->second.h26x_source->clearQueuedFrames();
+            }
+            if (iter->second.jpeg_source) {
+                iter->second.jpeg_source->clearQueuedFrames();
+            }
+            if (iter->second.g711_source) {
+                iter->second.g711_source->clearQueuedFrames();
+            }
+        }
     }
     if (!changed || !client_event_) {
         return;
@@ -419,7 +441,11 @@ void KdRtspServer::DeInit() {
 }
 
 int KdRtspServer::CreateSession(const std::string &session_name, const SessionAttr &session_attr) {
-    return impl_->CreateSession(session_name, session_attr);
+    return impl_->CreateSession(session_name, session_attr, false);
+}
+
+int KdRtspServer::CreateTimedSession(const std::string &session_name, const SessionAttr &session_attr) {
+    return impl_->CreateSession(session_name, session_attr, true);
 }
 
 int KdRtspServer::DestroySession(const std::string &session_name) {

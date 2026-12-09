@@ -10,12 +10,15 @@
 #include <memory>
 #include "JPEGVideoSource.hh"
 #include "JpegFrameParser.hh"
+#include "SessionMediaClock.h"
 
 class MjpegLiveVideoSource : public JPEGVideoSource {
   public:
     static MjpegLiveVideoSource *createNew(UsageEnvironment &env, size_t queue_size = 8);
     JpegFrameParser &Parser() { return fParser;}
     void pushData(const uint8_t *data, size_t data_size, uint64_t timestamp);
+    void setMediaClock(const std::shared_ptr<SessionMediaClock> &clock) { media_clock_ = clock; }
+    void clearQueuedFrames();
 
   protected:
     MjpegLiveVideoSource(UsageEnvironment &env, size_t queue_size = 8);
@@ -30,18 +33,25 @@ class MjpegLiveVideoSource : public JPEGVideoSource {
       size_t offset_{0};
       size_t size_{0};
       struct timeval timestamp_{0, 0};
+      uint64_t clock_generation_{0};
+      uint64_t reset_generation_{0};
     };
 
     struct RawData {
         std::shared_ptr<uint8_t> buffer_{nullptr};
         size_t size_{0};
         uint64_t timestamp_{0};
+        uint64_t clock_generation_{0};
+        uint64_t reset_generation_{0};
     };
 
     int getFrame();
-    void processFrame(std::shared_ptr<uint8_t> data, size_t size, const struct timeval &ref);
+    void processFrame(std::shared_ptr<uint8_t> data, size_t size, const struct timeval &ref,
+                      uint64_t clock_gen = 0, uint64_t reset_gen = 0);
     void queueFramePacket(FramePacket &packet);
-    struct timeval presentationTimeFor(uint64_t timestamp);
+    struct timeval presentationTimeFor(uint64_t timestamp, uint64_t *clock_gen_out = nullptr);
+    bool tryPresentationTimeFor(uint64_t timestamp, uint64_t expected_clock_gen,
+                                struct timeval *out, uint64_t *clock_gen_out = nullptr);
 
   protected:
     std::list<FramePacket> fFramePacketQueue;
@@ -63,6 +73,8 @@ class MjpegLiveVideoSource : public JPEGVideoSource {
     uint64_t fLastInputTimestamp{0};
     uint32_t fTimestampScaleToUs{0};
     struct timeval fTimestampBaseTime{0, 0};
+    std::shared_ptr<SessionMediaClock> media_clock_;
+    std::atomic<uint64_t> fResetGeneration{1};
 
   protected:
     virtual void doGetNextFrame();

@@ -36,10 +36,10 @@ void MjpegMediaSubsession::startStream(unsigned clientSessionId, void* streamTok
                                         unsigned short& rtpSeqNum, unsigned& rtpTimestamp,
                                         ServerRequestAlternativeByteHandler* serverRequestAlternativeByteHandler,
                                         void* serverRequestAlternativeByteHandlerClientData) {
+    if (fOnClientStream) fOnClientStream(clientSessionId, true);
     OnDemandServerMediaSubsession::startStream(clientSessionId, streamToken, rtcpRRHandler, rtcpRRHandlerClientData,
                                                 rtpSeqNum, rtpTimestamp, serverRequestAlternativeByteHandler,
                                                 serverRequestAlternativeByteHandlerClientData);
-    if (fOnClientStream) fOnClientStream(clientSessionId, true);
 }
 
 void MjpegMediaSubsession::deleteStream(unsigned clientSessionId, void*& streamToken) {

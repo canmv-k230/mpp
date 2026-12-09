@@ -21,6 +21,19 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 
 #include "MultiFramedRTPSink.hh"
 #include "GroupsockHelper.hh"
+#include <time.h>
+
+static void getMonotonicTimeval(struct timeval &tv) {
+#ifdef CLOCK_MONOTONIC
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+    tv.tv_sec = ts.tv_sec;
+    tv.tv_usec = ts.tv_nsec / 1000;
+    return;
+  }
+#endif
+  gettimeofday(&tv, NULL);
+}
 
 ////////// MultiFramedRTPSink //////////
 
@@ -241,7 +254,7 @@ void MultiFramedRTPSink
 		     unsigned durationInMicroseconds) {
   if (fIsFirstPacket) {
     // Record the fact that we're starting to play now:
-    gettimeofday(&fNextSendTime, NULL);
+    getMonotonicTimeval(fNextSendTime);
   }
 
   fMostRecentPresentationTime = presentationTime;
@@ -429,7 +442,7 @@ void MultiFramedRTPSink::sendPacketIfNecessary() {
     // is due to start playing, then make sure that we wait this long before
     // sending the next packet.
     struct timeval timeNow;
-    gettimeofday(&timeNow, NULL);
+    getMonotonicTimeval(timeNow);
     int secsDiff = fNextSendTime.tv_sec - timeNow.tv_sec;
     int64_t uSecondsToGo = secsDiff*1000000 + (fNextSendTime.tv_usec - timeNow.tv_usec);
     if (uSecondsToGo < 0 || secsDiff < 0) { // sanity check: Make sure that the time-to-delay is non-negative:

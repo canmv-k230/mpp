@@ -27,12 +27,15 @@ class KdRtspPusher {
     ~KdRtspPusher();
 
     int  Init(const RtspPusherInitParam &param);
+    int  InitWithAudio(const RtspPusherInitParam &param); // G.711 mu-law, mono, 8 kHz.
     void DeInit();
     int  Open();
     void Close();
 
     int  PushVideoData(const uint8_t *data, size_t size, bool key_frame,uint64_t timestamp);
     int  PushVideoHeader(const uint8_t *data, size_t size);
+    // Use the same microsecond timeline as PushVideoData.
+    int  PushAudioData(const uint8_t *data, size_t size, uint64_t timestamp);
 
   private:
     KdRtspPusher(const KdRtspPusher &) = delete;

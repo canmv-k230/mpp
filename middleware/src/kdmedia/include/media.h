@@ -65,6 +65,8 @@ class KdMedia {
              k_vicap_mipi_lane_pref lane_pref);
     int Init();
     int Deinit();
+    // Call before creating playback channels. Both playback inputs must use one timeline (ms).
+    int SetPlaybackAvSync(bool enable);
 
     //for audio capture and encoder
     int CreateAiAEnc(IOnAEncData *on_aenc_data);

@@ -29,7 +29,10 @@ std::shared_ptr<T> make_shared_array(size_t size) {
 class LiveFrameSource : public FramedSource {
   public:
     static LiveFrameSource *createNew(UsageEnvironment &env, size_t queue_size);
-    void pushData(const uint8_t *data, size_t data_size, uint64_t timestamp);
+    // Legacy millisecond timestamp (0 uses wall clock).
+    void pushData(const uint8_t *data, size_t data_size, uint64_t timestamp_ms);
+    // Explicit microsecond timestamp (0 uses wall clock).
+    void pushDataUs(const uint8_t *data, size_t data_size, uint64_t timestamp_us);
     std::string getAuxLine() { return fAuxLine; };
     virtual EncodeType GetEncodeType() { return EncodeType::INVALID;}
 
@@ -64,6 +67,8 @@ class LiveFrameSource : public FramedSource {
     void deliverFrame();
 
     int getFrame();
+    struct timeval presentationTimeFor(uint64_t timestamp_us);
+    struct timeval presentationTimeForMs(uint64_t timestamp_ms);
     void processFrame(std::shared_ptr<uint8_t> data, size_t size, const struct timeval &ref);
     virtual std::list<FramePacket> parseFrame(std::shared_ptr<uint8_t> data, size_t size, const struct timeval &ref);
     void queueFramePacket(FramePacket &packet);
@@ -79,6 +84,9 @@ class LiveFrameSource : public FramedSource {
     std::mutex fMutexRaw;
     std::condition_variable fCondRaw;
     std::atomic<bool> fNeedReadFrame{true};
+    bool fHaveTimestampBase{false};
+    uint64_t fTimestampBaseUs{0};
+    struct timeval fWallBase{0, 0};
     std::string fAuxLine;
 };
 

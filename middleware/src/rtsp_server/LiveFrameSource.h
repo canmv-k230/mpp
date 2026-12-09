@@ -10,6 +10,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include "SessionMediaClock.h"
 
 enum class EncodeType {
    INVALID = 0,
@@ -28,7 +29,12 @@ class LiveFrameSource : public FramedSource {
   public:
     static LiveFrameSource *createNew(UsageEnvironment &env, size_t queue_size);
     void pushData(const uint8_t *data, size_t data_size, uint64_t timestamp);
-    std::string getAuxLine() { return fAuxLine; };
+    void setMediaClock(const std::shared_ptr<SessionMediaClock> &clock) { media_clock_ = clock; }
+    virtual void clearQueuedFrames();
+    std::string getAuxLine() {
+        std::lock_guard<std::mutex> lck(fAuxMutex);
+        return fAuxLine;
+    }
     virtual EncodeType GetEncodeType() { return EncodeType::INVALID;}
 
   public:
@@ -41,6 +47,8 @@ class LiveFrameSource : public FramedSource {
       size_t size_{0};
       struct timeval timestamp_{0, 0};
       uint64_t access_unit_id_{0};
+      uint64_t clock_generation_{0};
+      uint64_t reset_generation_{0};
       bool is_vcl_{false};
       bool ends_access_unit_{false};
     };
@@ -49,6 +57,8 @@ class LiveFrameSource : public FramedSource {
         std::shared_ptr<uint8_t> buffer_{nullptr};
         size_t size_{0};
         uint64_t timestamp_{0};
+        uint64_t clock_generation_{0};
+        uint64_t reset_generation_{0};
     };
 
   protected:
@@ -66,13 +76,18 @@ class LiveFrameSource : public FramedSource {
     void deliverFrame();
 
     int getFrame();
-    void processFrame(std::shared_ptr<uint8_t> data, size_t size, uint64_t timestamp);
+    void processFrame(std::shared_ptr<uint8_t> data, size_t size, uint64_t timestamp,
+                      uint64_t expected_clock_gen = 0, uint64_t expected_reset_gen = 0);
     virtual std::list<FramePacket> parseFrame(std::shared_ptr<uint8_t> data, size_t size, const struct timeval &ref);
+    virtual void onClearQueuedFramesLocked() {}
+    virtual void onStaleFrameDropped() {}
     void markAccessUnitEnd(std::list<FramePacket> &packets);
     void queueFramePacket(FramePacket &packet);
     void queueFramePackets(std::list<FramePacket> &packets);
     void dropOldestAccessUnitLocked();
-    struct timeval presentationTimeFor(uint64_t timestamp);
+    struct timeval presentationTimeFor(uint64_t timestamp, uint64_t *clock_gen_out = nullptr);
+    bool tryPresentationTimeFor(uint64_t timestamp, uint64_t expected_clock_gen,
+                                struct timeval *out, uint64_t *clock_gen_out = nullptr);
 
   protected:
     std::list<FramePacket> fFramePacketQueue;
@@ -98,7 +113,10 @@ class LiveFrameSource : public FramedSource {
     uint64_t fLastInputTimestamp{0};
     uint32_t fTimestampScaleToUs{0};
     struct timeval fLastPresentationTime{0, 0};
+    std::shared_ptr<SessionMediaClock> media_clock_;
+    std::atomic<uint64_t> fResetGeneration{1};
     uint64_t fLastFrameStepUs{33333};
+    std::mutex fAuxMutex;
     std::string fAuxLine;
 
   public:

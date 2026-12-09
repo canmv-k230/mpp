@@ -82,7 +82,7 @@ typedef struct {
 
 typedef struct {
     k_mp4_codec_id_e codec_id;
-    uint64_t time_stamp;    // microseconds, both for kd_mp4_write_frame() input and kd_mp4_get_frame() output
+    uint64_t time_stamp;    // PTS in us; demux output is relative to a common file start
     uint8_t *data;
     uint32_t data_length;
     uint8_t eof;
@@ -97,12 +97,19 @@ int kd_mp4_create_track(KD_HANDLE mp4_handle, KD_HANDLE *track_handle, k_mp4_tra
 int kd_mp4_destroy_tracks(KD_HANDLE mp4_handle);
 
 int kd_mp4_write_frame(KD_HANDLE mp4_handle, KD_HANDLE track_handle, k_mp4_frame_data_s *frame_data);
+/* Video dts_us shares time_stamp's timeline; INT64_MIN means no separate DTS.
+ * Pass duration_us for variable-rate video or audio without a fixed sample size. */
+int kd_mp4_write_frame_timed(KD_HANDLE mp4_handle, KD_HANDLE track_handle,
+                             k_mp4_frame_data_s *frame_data, int64_t dts_us, uint32_t duration_us);
 
 int kd_mp4_get_file_info(KD_HANDLE mp4_handle, k_mp4_file_info_s *file_info);
 
 int kd_mp4_get_track_by_index(KD_HANDLE mp4_handle, uint32_t index, k_mp4_track_info_s *mp4_track_info);
 
 int kd_mp4_get_frame(KD_HANDLE mp4_handle, k_mp4_frame_data_s *frame_data);
+
+/* Seek demuxer to the nearest keyframe at or before timestamp_us (relative to file start). */
+int kd_mp4_seek(KD_HANDLE mp4_handle, uint64_t timestamp_us);
 
 #ifdef __cplusplus
 #if __cplusplus

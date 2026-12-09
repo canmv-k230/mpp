@@ -20,6 +20,8 @@ class RTSPPusherImpl {
     inline static int open_calls_{0};
     inline static int close_calls_{0};
     inline static int deinit_calls_{0};
+    inline static int open_failures_remaining_{0};
+    inline static std::vector<char> last_sps_pps_;
 
     static void ResetMockState() {
         std::lock_guard<std::mutex> lock(mock_mutex_);
@@ -28,12 +30,14 @@ class RTSPPusherImpl {
         open_calls_ = 0;
         close_calls_ = 0;
         deinit_calls_ = 0;
+        open_failures_remaining_ = 0;
+        last_sps_pps_.clear();
     }
 
     RTSPPusherImpl() = default;
     ~RTSPPusherImpl() = default;
 
-    int init(const char* url, int, int, int, const char*) {
+    int init(const char* url, int, int, int, const char*, bool) {
         std::lock_guard<std::mutex> lock(mock_mutex_);
         ++init_calls_;
         last_url_ = (url ? url : "");
@@ -52,9 +56,17 @@ class RTSPPusherImpl {
         return 0;
     }
 
+    int pushAudio(char* buf, int len, unsigned long long ts) {
+        return pushVideo(buf, len, false, ts);
+    }
+
     int open() {
         std::lock_guard<std::mutex> lock(mock_mutex_);
         ++open_calls_;
+        if (open_failures_remaining_ > 0) {
+            --open_failures_remaining_;
+            return -1;
+        }
         return 0;
     }
 
@@ -70,7 +82,14 @@ class RTSPPusherImpl {
     }
 
     void setSPSPPS(char*, int, char*, int) {}
-    void setSPSPPS_EX(char*, int) {}
+    void setSPSPPS_EX(char* buf, int len) {
+        std::lock_guard<std::mutex> lock(mock_mutex_);
+        if (buf && len > 0) {
+            last_sps_pps_.assign(buf, buf + len);
+        } else {
+            last_sps_pps_.clear();
+        }
+    }
 
   private:
     std::string last_url_;

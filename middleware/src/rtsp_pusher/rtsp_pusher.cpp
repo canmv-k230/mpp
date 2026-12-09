@@ -21,6 +21,7 @@ struct LiveFramePacket
     int  dataLen;
     uint64_t timestamp;
     bool  key_frame;
+    bool  audio;
 };
 
 typedef std::list<LiveFramePacket*>   LIVE_FRAME_PACKET_LIST;
@@ -30,17 +31,19 @@ class KdRtspPusher::Impl {
     Impl() {}
     ~Impl() { DeInit(); }
 
-    int  Init(const RtspPusherInitParam &param);
+    int  Init(const RtspPusherInitParam &param, bool with_audio);
     void DeInit();
     int  Open();
     void Close();
 
     int PushVideoData(const uint8_t *data, size_t size, bool key_frame,uint64_t timestamp);
     int PushVideoHeader(const uint8_t *data, size_t size);
+    int PushAudioData(const uint8_t *data, size_t size, uint64_t timestamp);
 
   private:
     Impl(const Impl &) = delete;
     Impl& operator=(const Impl &) = delete;
+    int PushData(const uint8_t *data, size_t size, bool key_frame, uint64_t timestamp, bool audio);
     void _init_frame_free_queue();
     void _deinit_frame_free_queue();
     LiveFramePacket* _get_frame_from_free_queue();
@@ -55,34 +58,54 @@ class KdRtspPusher::Impl {
     LIVE_FRAME_PACKET_LIST fLiveFrameQueue_;
     std::mutex   fMutexFrame_;
     std::mutex   fMutexFreeFrame_;
+    std::mutex   fMutexLifecycle_;
     std::condition_variable fCondFrame_;
-    pthread_t    hpushFrameThread_;
+    pthread_t    hpushFrameThread_{};
     std::atomic<bool> bStartPushFrame_{false};
+    bool         initialized_{false};
+    bool         open_attempted_{false};
     std::atomic<unsigned long long> dropped_frame_count_{0};
     std::atomic<unsigned long long> pushed_frame_count_{0};
     std::atomic<size_t> max_queue_depth_{0};
     RtspPusherInitParam PusherInitParam_;
+    bool with_audio_{false};
     char         video_header_[1024];
     int          video_header_len_ = {0};
 
 };
 
-int KdRtspPusher::Impl::Init(const RtspPusherInitParam &param) {
+int KdRtspPusher::Impl::Init(const RtspPusherInitParam &param, bool with_audio) {
+  std::lock_guard<std::mutex> lifecycle_lck(fMutexLifecycle_);
   printf("rtsp_pusher url:%s\n",param.sRtspUrl);
   PusherInitParam_ = param;
-  _init_frame_free_queue();
-  rtsp_pusher_.init(param.sRtspUrl,param.video_width,param.video_height,param.video_fps,param.rtsp_transport);
+  with_audio_ = with_audio;
+  if (rtsp_pusher_.init(param.sRtspUrl,param.video_width,param.video_height,param.video_fps,param.rtsp_transport,with_audio) != 0)
+      return -1;
+  if (!initialized_) {
+      _init_frame_free_queue();
+  }
+  initialized_ = true;
   return 0;
 }
 
 void KdRtspPusher::Impl::DeInit() {
     Close();
+    std::lock_guard<std::mutex> lifecycle_lck(fMutexLifecycle_);
     _deinit_frame_free_queue();
-    rtsp_pusher_.deinit();
+    if (initialized_) {
+        rtsp_pusher_.deinit();
+        initialized_ = false;
+    }
     return ;
 }
 
 int KdRtspPusher::Impl::Open() {
+  std::lock_guard<std::mutex> lifecycle_lck(fMutexLifecycle_);
+  if (bStartPushFrame_)
+  {
+      return 0;
+  }
+  open_attempted_ = true;
   if (rtsp_pusher_.open() != 0)
   {
       return -1;
@@ -91,6 +114,7 @@ int KdRtspPusher::Impl::Open() {
   if (pthread_create(&hpushFrameThread_, NULL, push_data_thread, this) != 0)
   {
       bStartPushFrame_ = false;
+      open_attempted_ = false;
       rtsp_pusher_.close();
       return -1;
   }
@@ -99,31 +123,52 @@ int KdRtspPusher::Impl::Open() {
 }
 
 void KdRtspPusher::Impl::Close() {
-  if (!bStartPushFrame_)
+  std::lock_guard<std::mutex> lifecycle_lck(fMutexLifecycle_);
+  if (!bStartPushFrame_ && !open_attempted_)
   {
       return;
   }
-  bStartPushFrame_ = false;
-  fCondFrame_.notify_all();
-  pthread_join(hpushFrameThread_,nullptr);
+  if (bStartPushFrame_)
+  {
+      bStartPushFrame_ = false;
+      fCondFrame_.notify_all();
+      pthread_join(hpushFrameThread_,nullptr);
+  }
+  open_attempted_ = false;
   rtsp_pusher_.close();
 }
 
 int  KdRtspPusher::Impl::PushVideoHeader(const uint8_t *data, size_t size)
 {
-    if (size > 1024)
+    if ((!data && size > 0) || size > 1024)
     {
-        printf("push_venc_header size:%d(max size:%d)\n",size,1024);
+        printf("push_venc_header size:%zu(max size:%d)\n",size,1024);
         return -1;
     }
-    memcpy(video_header_,data,size);
-    video_header_len_ = size;
+    {
+        std::lock_guard<std::mutex> lck(fMutexFrame_);
+        if (size > 0)
+        {
+            memcpy(video_header_,data,size);
+        }
+        video_header_len_ = static_cast<int>(size);
+    }
+    rtsp_pusher_.setSPSPPS_EX(reinterpret_cast<char*>(const_cast<uint8_t*>(data)), static_cast<int>(size));
     return 0;
 }
 
 int KdRtspPusher::Impl::PushVideoData(const uint8_t *data, size_t size, bool key_frame,uint64_t timestamp) {
+    return PushData(data, size, key_frame, timestamp, false);
+}
 
-    if (!bStartPushFrame_)
+int KdRtspPusher::Impl::PushAudioData(const uint8_t *data, size_t size, uint64_t timestamp) {
+    if (!with_audio_)
+        return -1;
+    return PushData(data, size, false, timestamp, true);
+}
+
+int KdRtspPusher::Impl::PushData(const uint8_t *data, size_t size, bool key_frame, uint64_t timestamp, bool audio) {
+    if (!bStartPushFrame_ || !data || !size)
     {
         return -1;
     }
@@ -160,7 +205,8 @@ int KdRtspPusher::Impl::PushVideoData(const uint8_t *data, size_t size, bool key
   livePacket->timestamp = timestamp;
   livePacket->dataLen = size;
   livePacket->key_frame = key_frame;
-  if (video_header_len_ > 0)
+  livePacket->audio = audio;
+  if (!audio && video_header_len_ > 0)
   {
       if (size + video_header_len_ > MAX_LIVE_FRAME_SIZE)
       {
@@ -272,12 +318,26 @@ bool KdRtspPusher::Impl::_drop_one_queued_frame_locked()
     }
 
     LIVE_FRAME_PACKET_LIST::iterator drop_itr = fLiveFrameQueue_.begin();
+    bool found = false;
+    /* Prefer dropping non-keyframe video before audio or video keyframes. */
     for (LIVE_FRAME_PACKET_LIST::iterator itr = fLiveFrameQueue_.begin(); itr != fLiveFrameQueue_.end(); ++itr)
     {
-        if (!(*itr)->key_frame)
+        if (!(*itr)->audio && !(*itr)->key_frame)
         {
             drop_itr = itr;
+            found = true;
             break;
+        }
+    }
+    if (!found)
+    {
+        for (LIVE_FRAME_PACKET_LIST::iterator itr = fLiveFrameQueue_.begin(); itr != fLiveFrameQueue_.end(); ++itr)
+        {
+            if (!(*itr)->key_frame)
+            {
+                drop_itr = itr;
+                break;
+            }
         }
     }
 
@@ -314,7 +374,10 @@ int  KdRtspPusher::Impl::_do_push_frame_data()
             lck.unlock();
 
             key_frame = live_packet->key_frame;
-            rtsp_pusher_.pushVideo(live_packet->sData,live_packet->dataLen,key_frame,live_packet->timestamp);
+            if (live_packet->audio)
+                rtsp_pusher_.pushAudio(live_packet->sData, live_packet->dataLen, live_packet->timestamp);
+            else
+                rtsp_pusher_.pushVideo(live_packet->sData,live_packet->dataLen,key_frame,live_packet->timestamp);
             pushed_frame_count_++;
             if (pushed_frame_count_ % 300 == 0)
             {
@@ -353,7 +416,11 @@ KdRtspPusher::KdRtspPusher() : impl_(std::make_unique<Impl>()) {}
 KdRtspPusher::~KdRtspPusher() {}
 
 int KdRtspPusher::Init(const RtspPusherInitParam &param) {
-  return impl_->Init(param);
+  return impl_->Init(param, false);
+}
+
+int KdRtspPusher::InitWithAudio(const RtspPusherInitParam &param) {
+  return impl_->Init(param, true);
 }
 
 void KdRtspPusher::DeInit() {
@@ -370,6 +437,10 @@ void KdRtspPusher::Close() {
 
 int KdRtspPusher::PushVideoData(const uint8_t *data, size_t size, bool key_frame,uint64_t timestamp) {
   return impl_->PushVideoData(data, size,key_frame, timestamp);
+}
+
+int KdRtspPusher::PushAudioData(const uint8_t *data, size_t size, uint64_t timestamp) {
+  return impl_->PushAudioData(data, size, timestamp);
 }
 
 int KdRtspPusher::PushVideoHeader(const uint8_t *data, size_t size) {

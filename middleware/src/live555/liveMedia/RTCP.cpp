@@ -21,6 +21,7 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 #include "RTCP.hh"
 #include "GroupsockHelper.hh"
 #include "rtcp_from_spec.h"
+#include <time.h>
 #if defined(__WIN32__) || defined(_WIN32) || defined(_QNX4)
 #define snprintf _snprintf
 #endif
@@ -111,6 +112,12 @@ void RTCPMemberDatabase::reapOldMembers(unsigned threshold) {
 ////////// RTCPInstance //////////
 
 static double dTimeNow() {
+#ifdef CLOCK_MONOTONIC
+    struct timespec tsNow;
+    if (clock_gettime(CLOCK_MONOTONIC, &tsNow) == 0) {
+        return (double)(tsNow.tv_sec + tsNow.tv_nsec / 1000000000.0);
+    }
+#endif
     struct timeval timeNow;
     gettimeofday(&timeNow, NULL);
     return (double) (timeNow.tv_sec + timeNow.tv_usec/1000000.0);
@@ -1259,6 +1266,14 @@ void RTCPInstance::reschedule(double nextTime) {
 
 void RTCPInstance::onExpire1() {
   nextTask() = NULL;
+
+  if (fIsInitial && fSink != NULL && fSink->enableRTCPReports() &&
+      fSink->nextTimestampHasBeenPreset()) {
+    // Wait briefly for the first outgoing RTP packet to clear the preset
+    // timestamp instead of dropping the initial SR and waiting several seconds.
+    schedule(dTimeNow() + 0.01);
+    return;
+  }
 
   // Note: fTotSessionBW is kbits per second
   double rtcpBW = 0.05*fTotSessionBW*1024/8; // -> bytes per second

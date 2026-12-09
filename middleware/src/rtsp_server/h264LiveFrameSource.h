@@ -6,10 +6,21 @@
 class H264LiveFrameSource : public LiveFrameSource {
   public:
     static H264LiveFrameSource *createNew(UsageEnvironment &env, size_t queue_size);
+    void clearQueuedFrames() override {
+        LiveFrameSource::clearQueuedFrames();
+    }
 
   protected:
     H264LiveFrameSource(UsageEnvironment &env, size_t queue_size);
     virtual std::list<FramePacket> parseFrame(std::shared_ptr<uint8_t> data, size_t size, const struct timeval &ref) override;
+    void onClearQueuedFramesLocked() override {
+        fInjectConfigOnce.store(true, std::memory_order_release);
+        fWaitForKeyframe.store(true, std::memory_order_release);
+    }
+    void onStaleFrameDropped() override {
+        fInjectConfigOnce.store(true, std::memory_order_release);
+        fWaitForKeyframe.store(true, std::memory_order_release);
+    }
 
     uint8_t *extractFrame(uint8_t *data, size_t &size, size_t &outsize);
 
@@ -21,6 +32,9 @@ class H264LiveFrameSource : public LiveFrameSource {
     std::shared_ptr<uint8_t> fPps;
     size_t pps_size{0};
     bool fRepeatConfig{true};
+    bool fConfigUpdated{false};
+    std::atomic<bool> fInjectConfigOnce{false};
+    std::atomic<bool> fWaitForKeyframe{false};
 };
 
 #endif  // _H264_LIVEFRAMESOURCE_H

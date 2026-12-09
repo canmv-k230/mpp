@@ -46,42 +46,79 @@ H265LiveFrameSource::parseFrame(std::shared_ptr<uint8_t> data, size_t data_size,
     size_t bufSize = data_size;
     size_t size = 0;
     uint8_t *buffer = this->extractFrame(data.get(), bufSize, size);
+    bool config_injected = false;
+    bool waiting_keyframe = fWaitForKeyframe.load(std::memory_order_acquire);
     while (buffer != NULL) {
+        if (size == 0) {
+            buffer = this->extractFrame(&buffer[size], bufSize, size);
+            continue;
+        }
         int nal_type = H265_NAL(buffer[0]);
+        bool is_param_set = false;
+        bool drop_nal = false;
+        const bool is_vcl = (nal_type >= 0 && nal_type <= 31);
         switch (nal_type) {
             case 32: // VPS
-                fAuxLine.clear();
-                fVps.reset(), fSps.reset(), fPps.reset();
                 fVps = make_shared_array<uint8_t>(size);
                 memcpy(fVps.get(), buffer, size);
                 vps_size = size;
+                fConfigUpdated = true;
+                is_param_set = true;
                 break;
             case 33: // SPS
                 fSps = make_shared_array<uint8_t>(size);
                 memcpy(fSps.get(), buffer, size);
                 sps_size = size;
+                fConfigUpdated = true;
+                is_param_set = true;
                 break;
             case 34: // PPS
                 fPps = make_shared_array<uint8_t>(size);
                 memcpy(fPps.get(), buffer, size);
                 pps_size = size;
+                fConfigUpdated = true;
+                is_param_set = true;
                 break;
-            case 19:  // IDR_W_RADL 
+            case 16:  // BLA_W_LP
+            case 17:  // BLA_W_RADL
+            case 18:  // BLA_N_LP
+            case 19:  // IDR_W_RADL
             case 20:  // IDR_N_LP
-                if (fRepeatConfig && fVps && fSps && fPps) {
+            case 21:  // CRA_NUT
+                if (waiting_keyframe) {
+                    waiting_keyframe = false;
+                    fWaitForKeyframe.store(false, std::memory_order_release);
+                }
+                if (!config_injected && fVps && fSps && fPps &&
+                    (fRepeatConfig || fInjectConfigOnce.exchange(false))) {
                     FramePacket vps(fVps, 0, vps_size, ref);
                     packetList.push_back(vps);
                     FramePacket sps(fSps, 0, sps_size, ref);
                     packetList.push_back(sps);
                     FramePacket pps(fPps, 0, pps_size, ref);
                     packetList.push_back(pps);
+                    config_injected = true;
+                    fInjectConfigOnce.store(false);
                 }
                 break;
             default:
+                if (waiting_keyframe) {
+                    drop_nal = true;
+                    break;
+                }
+                if (is_vcl && !config_injected && fVps && fSps && fPps && fInjectConfigOnce.exchange(false)) {
+                    FramePacket vps(fVps, 0, vps_size, ref);
+                    packetList.push_back(vps);
+                    FramePacket sps(fSps, 0, sps_size, ref);
+                    packetList.push_back(sps);
+                    FramePacket pps(fPps, 0, pps_size, ref);
+                    packetList.push_back(pps);
+                    config_injected = true;
+                }
                 break;
         }
 
-        if (fAuxLine.empty() && fVps && fSps && fPps) {
+        if (fConfigUpdated && fVps && fSps && fPps) {
             u_int32_t profile_level_id = 0;
             if (sps_size >= 4)
                 profile_level_id = (u_int32_t) ((fSps.get()[1] << 16) | (fSps.get()[2] << 8) | fSps.get()[3]);
@@ -89,18 +126,24 @@ H265LiveFrameSource::parseFrame(std::shared_ptr<uint8_t> data, size_t data_size,
             char *sps_base64 = base64Encode((char*)fSps.get(), sps_size);
             char *pps_base64 = base64Encode((char*)fPps.get(), pps_size);
             std::ostringstream os;
-            os << "profile-level-id=" << std::hex << std::setw(6) << profile_level_id;
-            os << ";sprop-parameter-sets=" << vps_base64 << "," << sps_base64 << "," << pps_base64 << ";";
-            fAuxLine.assign(os.str());
+            os << "profile-level-id=" << std::hex << std::setfill('0') << std::setw(6) << profile_level_id;
+            os << ";sprop-parameter-sets=" << vps_base64 << "," << sps_base64 << "," << pps_base64;
+            {
+                std::lock_guard<std::mutex> lck(fAuxMutex);
+                fAuxLine.assign(os.str());
+            }
+            fConfigUpdated = false;
 
             free(vps_base64);
             free(sps_base64);
             free(pps_base64);
             // std::cout << "H265 SDP-aux-line: " << fAuxLine.c_str() << std::endl;
         }
-        FramePacket packet(data, buffer - data.get(), size, ref);
-        packet.is_vcl_ = nal_type <= 31;
-        packetList.push_back(packet);
+        if (!drop_nal && (!is_param_set || !fRepeatConfig)) {
+            FramePacket packet(data, buffer - data.get(), size, ref);
+            packet.is_vcl_ = is_vcl;
+            packetList.push_back(packet);
+        }
         buffer = this->extractFrame(&buffer[size], bufSize, size);
     }
     return packetList;

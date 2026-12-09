@@ -16,7 +16,7 @@
  *     video; audio (G.711/Opus) is passed through raw
  *   - EOF is signalled via frame_data->eof = 1 (returns 0)
  *
- * The public header (mp4_format.h) interface is preserved verbatim.
+ * The public header (mp4_format.h) also exposes optional video DTS.
  */
 
 #include "mp4_format.h"
@@ -29,6 +29,7 @@ extern "C" {
 #include <libavcodec/bsf.h>
 }
 
+#include <climits>
 #include <cstring>
 #include <cstdio>
 #include <iostream>
@@ -84,11 +85,21 @@ struct Mp4TrackCtx {
  *   Both cases prepend the cached data to the I-frame payload.
  */
 struct Mp4MuxerCtx {
+    struct PendingAudio {
+        uint64_t pts_us;
+        uint32_t duration_us;
+        std::vector<uint8_t> data;
+    };
+
     AVFormatContext *format_ctx{nullptr};
     std::string file_name;
     bool fmp4_flag{false};
     bool header_written{false};
     bool recording{false};
+    bool origin_set{false};
+    int64_t origin_us{0};
+    std::vector<PendingAudio> pending_audio;
+    size_t pending_audio_bytes{0};
 
     Mp4TrackCtx video_track{};
     Mp4TrackCtx audio_track{};
@@ -837,6 +848,8 @@ int kd_mp4_create(KD_HANDLE *mp4_handle, k_mp4_config_s *mp4_cfg)
     return -1;
 }
 
+static int flush_pending_audio(Mp4MuxerCtx *ctx);
+
 int kd_mp4_destroy(KD_HANDLE mp4_handle)
 {
     if (!mp4_handle) return -1;
@@ -848,6 +861,9 @@ int kd_mp4_destroy(KD_HANDLE mp4_handle)
         Mp4MuxerCtx *ctx = static_cast<Mp4MuxerCtx*>(mp4_handle);
 
         if (ctx->recording) {
+            if (!ctx->pending_audio.empty()) {
+                (void)flush_pending_audio(ctx);
+            }
             if (ctx->header_written && ctx->format_ctx) {
                 av_write_trailer(ctx->format_ctx);
             }
@@ -999,71 +1015,143 @@ int kd_mp4_destroy_tracks(KD_HANDLE mp4_handle)
     ctx->video_track.stream_idx = -1;
     ctx->audio_track.stream = nullptr;
     ctx->audio_track.stream_idx = -1;
+    ctx->origin_set = false;
+    ctx->pending_audio.clear();
+    ctx->pending_audio_bytes = 0;
 
     return 0;
 }
 
-int kd_mp4_write_frame(KD_HANDLE mp4_handle, KD_HANDLE track_handle, k_mp4_frame_data_s *frame_data)
+static bool mux_checked_sub(int64_t ts, int64_t origin, int64_t *out)
+{
+    if ((origin > 0 && ts < INT64_MIN + origin) ||
+        (origin < 0 && ts > INT64_MAX + origin))
+        return false;
+    *out = ts - origin;
+    return true;
+}
+
+static bool mux_relative_pts(Mp4MuxerCtx *ctx, uint64_t pts_us, int64_t *out)
+{
+    if (!ctx->origin_set) {
+        ctx->origin_us = static_cast<int64_t>(pts_us);
+        ctx->origin_set = true;
+    }
+    return mux_checked_sub(static_cast<int64_t>(pts_us), ctx->origin_us, out);
+}
+
+static int start_muxer(Mp4MuxerCtx *ctx, bool is_ts)
+{
+    int ret = avio_open(&ctx->format_ctx->pb, ctx->file_name.c_str(), AVIO_FLAG_WRITE);
+    if (ret < 0) {
+        std::cerr << "[mp4_format] Failed to open file: " << ff_error_str(ret) << std::endl;
+        return -1;
+    }
+
+    AVDictionary *opts = nullptr;
+    if (ctx->fmp4_flag)
+        av_dict_set(&opts, "movflags", "frag_keyframe+default_base_moof+delay_moov", 0);
+    else if (is_ts)
+        av_dict_set(&opts, "mpegts_flags", "resend_headers", 0);
+    ret = avformat_write_header(ctx->format_ctx, &opts);
+    av_dict_free(&opts);
+    if (ret < 0) {
+        avio_closep(&ctx->format_ctx->pb);
+        std::cerr << "[mp4_format] Header write failed: " << ff_error_str(ret) << std::endl;
+        return -1;
+    }
+    ctx->header_written = true;
+    ctx->recording = true;
+    std::cout << "[mp4_format] Recording started: " << ctx->file_name << std::endl;
+    return 0;
+}
+
+static int write_audio(Mp4MuxerCtx *ctx, Mp4TrackCtx *track, const uint8_t *data,
+                       size_t size, uint64_t pts_us, uint32_t duration_us)
+{
+    int64_t rel_pts = 0;
+    if (!mux_relative_pts(ctx, pts_us, &rel_pts))
+        return -1;
+
+    AVPacket pkt;
+    av_init_packet(&pkt);
+    AVCodecParameters *codec = track->stream->codecpar;
+    AVRational us = av_make_q(1, 1000000);
+    AVRational tb = track->stream->time_base;
+    pkt.stream_index = track->stream_idx;
+    pkt.data = const_cast<uint8_t *>(data);
+    pkt.size = size;
+    pkt.pts = av_rescale_q(rel_pts, us, tb);
+    pkt.dts = pkt.pts;
+    pkt.flags = AV_PKT_FLAG_KEY;
+    if (codec->codec_id == AV_CODEC_ID_PCM_ALAW || codec->codec_id == AV_CODEC_ID_PCM_MULAW) {
+        if (codec->block_align > 0 && codec->sample_rate > 0) {
+            pkt.duration = av_rescale_q(size / codec->block_align,
+                                        av_make_q(1, codec->sample_rate), tb);
+        }
+    } else if (duration_us) {
+        pkt.duration = av_rescale_q(duration_us, us, tb);
+    }
+    int ret = av_interleaved_write_frame(ctx->format_ctx, &pkt);
+    if (ret < 0) {
+        std::cerr << "[mp4_format] Audio write failed: " << ff_error_str(ret) << std::endl;
+        return -1;
+    }
+    if (track->frame_count++ == 0) track->start_pts = pts_us;
+    track->last_pts = pts_us;
+    return 0;
+}
+
+static int flush_pending_audio(Mp4MuxerCtx *ctx)
+{
+    int ret = 0;
+    for (const auto &audio : ctx->pending_audio) {
+        ret = write_audio(ctx, &ctx->audio_track, audio.data.data(), audio.data.size(),
+                          audio.pts_us, audio.duration_us);
+        if (ret < 0) break;
+    }
+    ctx->pending_audio.clear();
+    ctx->pending_audio_bytes = 0;
+    return ret;
+}
+
+int kd_mp4_write_frame_timed(KD_HANDLE mp4_handle, KD_HANDLE track_handle,
+                             k_mp4_frame_data_s *frame_data, int64_t dts_us, uint32_t duration_us)
 {
     if (!mp4_handle || !track_handle || !frame_data || !frame_data->data || frame_data->data_length == 0) return -1;
+    if (frame_data->time_stamp > INT64_MAX || frame_data->data_length > INT_MAX) return -1;
 
     Mp4MuxerCtx *ctx = static_cast<Mp4MuxerCtx*>(mp4_handle);
     Mp4TrackCtx *track = static_cast<Mp4TrackCtx*>(track_handle);
 
     if (!ctx->format_ctx || !track->stream) return -1;
 
+    const bool is_ts = (ctx->file_name.size() > 3 && ctx->file_name.substr(ctx->file_name.size() - 3) == ".ts");
     // --- Audio frame fast path: raw encoded data (G.711/Opus), no Annex B parsing ---
     if (frame_data->codec_id == K_MP4_CODEC_ID_G711A || frame_data->codec_id == K_MP4_CODEC_ID_G711U || frame_data->codec_id == K_MP4_CODEC_ID_OPUS) {
-        if (!ctx->recording) {
-            // Open output file on first audio frame if not already open
-            if (!ctx->header_written) {
-                int ret = avformat_write_header(ctx->format_ctx, nullptr);
-                if (ret < 0) {
-                    std::cerr << "[mp4_format] Audio: write_header failed: " << ff_error_str(ret) << std::endl;
-                    return -1;
-                }
-                ctx->header_written = true;
-            }
-            ctx->recording = true;
+        if (track != &ctx->audio_track) return -1;
+        if (ctx->video_track.stream && !ctx->origin_set) {
+            // Buffer audio until the first video picture establishes a non-negative
+            // common origin across both tracks (and after VPS/SPS/PPS start the muxer).
+            constexpr size_t max_pending_bytes = 1024 * 1024;
+            constexpr size_t max_pending_packets = 512;
+            if (frame_data->data_length > max_pending_bytes - ctx->pending_audio_bytes ||
+                ctx->pending_audio.size() >= max_pending_packets)
+                return -1;
+            const uint8_t *begin = frame_data->data;
+            ctx->pending_audio.push_back({frame_data->time_stamp, duration_us,
+                                          std::vector<uint8_t>(begin, begin + frame_data->data_length)});
+            ctx->pending_audio_bytes += frame_data->data_length;
+            return 0;
         }
-
-        // Each track uses its own start_pts for relative PTS calculation.
-        // Audio may start later than video (AENC init takes time), which
-        // the MP4 container handles via per-track stts/elst atoms.
-        if (track->start_pts == 0) track->start_pts = frame_data->time_stamp;
-
-        int64_t audio_ts = frame_data->time_stamp - track->start_pts;
-
-        AVPacket pkt;
-        av_init_packet(&pkt);
-        pkt.stream_index = track->stream_idx;
-        pkt.data = frame_data->data;
-        pkt.size = frame_data->data_length;
-        // Rescale from us to audio stream time_base (1/sample_rate).
-        pkt.pts = av_rescale_q(audio_ts, av_make_q(1, 1000000), track->stream->time_base);
-        pkt.dts = pkt.pts;
-        pkt.flags = AV_PKT_FLAG_KEY;
-        // Duration in time_base units (1/sample_rate):
-        // G.711A: 1 byte per sample, block_align = channels,
-        // samples = data_length / block_align.
-        pkt.duration = frame_data->data_length / track->stream->codecpar->block_align;
-
-        int ret = av_interleaved_write_frame(ctx->format_ctx, &pkt);
-        if (ret < 0) {
-            std::cerr << "[mp4_format] Audio write failed: " << ff_error_str(ret) << std::endl;
-            return -1;
-        }
-
-        track->last_pts = frame_data->time_stamp;
-        track->frame_count++;
-        return 0;
+        if (!ctx->recording && start_muxer(ctx, is_ts) < 0) return -1;
+        return write_audio(ctx, track, frame_data->data, frame_data->data_length,
+                           frame_data->time_stamp, duration_us);
     }
 
     // --- Video frame path: Annex B NAL unit parsing ---
-    bool is_ts = (ctx->file_name.size() > 3 && ctx->file_name.substr(ctx->file_name.size() - 3) == ".ts");
-
     size_t sc_len = find_start_code(frame_data->data, frame_data->data_length);
-    if (sc_len == 0) return -1;
+    if (track != &ctx->video_track || sc_len == 0 || sc_len >= frame_data->data_length) return -1;
 
     uint8_t nal_type;
     if (frame_data->codec_id == K_MP4_CODEC_ID_H265) {
@@ -1106,40 +1194,7 @@ int kd_mp4_write_frame(KD_HANDLE mp4_handle, KD_HANDLE track_handle, k_mp4_frame
         }
 
         if (!ctx->recording) {
-            int64_t t0 = _perf_now_us();
-            int ret2 = avio_open(&ctx->format_ctx->pb, ctx->file_name.c_str(), AVIO_FLAG_WRITE);
-            if (ret2 < 0) {
-                std::cerr << "[mp4_format] Failed to open file: " << ff_error_str(ret2) << std::endl;
-                return -1;
-            }
-            printf("[PERF]   avio_open: %.2f ms\n", (_perf_now_us() - t0) / 1000.0);
-
-            t0 = _perf_now_us();
-            AVDictionary *opts = nullptr;
-            if (ctx->fmp4_flag) {
-                av_dict_set(&opts, "movflags", "frag_keyframe+default_base_moof", 0);
-            } else if (is_ts) {
-                av_dict_set(&opts, "mpegts_flags", "resend_headers", 0);
-            }
-
-            ret2 = avformat_write_header(ctx->format_ctx, &opts);
-            if (ret2 < 0) {
-                std::cerr << "[mp4_format] Header write failed: " << ff_error_str(ret2) << std::endl;
-                av_dict_free(&opts);
-                avio_close(ctx->format_ctx->pb);
-                ctx->format_ctx->pb = nullptr;
-                return -1;
-            }
-            av_dict_free(&opts);
-            printf("[PERF]   avformat_write_header: %.2f ms\n", (_perf_now_us() - t0) / 1000.0);
-
-            ctx->header_written = true;
-            ctx->recording = true;
-            track->start_pts = 0;
-            track->last_pts = 0;
-            track->frame_count = 0;
-
-            std::cout << "[mp4_format] Recording started: " << ctx->file_name << std::endl;
+            if (start_muxer(ctx, is_ts) < 0) return -1;
         }
         return 0;
     }
@@ -1199,18 +1254,35 @@ int kd_mp4_write_frame(KD_HANDLE mp4_handle, KD_HANDLE track_handle, k_mp4_frame
 
     if (track->frame_count == 0) track->start_pts = pts_for_rescale;
 
-    int64_t ts;
-    if (is_ts) {
-        // MPEG-TS: absolute 90kHz PTS (no base offset)
-        ts = av_rescale_q(pts_for_rescale, av_make_q(1, 1000000), track->stream->time_base);
-    } else {
-        // MP4: relative PTS from this track's first frame
-        ts = av_rescale_q(pts_for_rescale - track->start_pts, av_make_q(1, 1000000), track->stream->time_base);
+    if (!ctx->origin_set) {
+        int64_t origin = static_cast<int64_t>(frame_data->time_stamp);
+        if (dts_us != INT64_MIN && dts_us < origin)
+            origin = dts_us;
+        for (const auto &audio : ctx->pending_audio) {
+            int64_t audio_ts = static_cast<int64_t>(audio.pts_us);
+            if (audio_ts < origin)
+                origin = audio_ts;
+        }
+        ctx->origin_us = origin;
+        ctx->origin_set = true;
+        if (!ctx->pending_audio.empty() && flush_pending_audio(ctx) < 0) {
+            av_packet_free(&pkt);
+            return -1;
+        }
     }
 
-    pkt->pts = ts;
-    pkt->dts = ts;
-    pkt->duration = av_rescale_q(1000000 / 30, av_make_q(1, 1000000), track->stream->time_base);
+    int64_t relative_pts = 0;
+    int64_t relative_dts = 0;
+    if (!mux_relative_pts(ctx, frame_data->time_stamp, &relative_pts) ||
+        (dts_us != INT64_MIN && !mux_checked_sub(dts_us, ctx->origin_us, &relative_dts))) {
+        av_packet_free(&pkt);
+        return -1;
+    }
+    AVRational us = av_make_q(1, 1000000);
+    pkt->pts = av_rescale_q(relative_pts, us, track->stream->time_base);
+    pkt->dts = dts_us == INT64_MIN ? pkt->pts :
+        av_rescale_q(relative_dts, us, track->stream->time_base);
+    pkt->duration = av_rescale_q(duration_us, us, track->stream->time_base);
     pkt->stream_index = track->stream_idx;
 
     if (is_keyframe) {
@@ -1236,6 +1308,14 @@ int kd_mp4_write_frame(KD_HANDLE mp4_handle, KD_HANDLE track_handle, k_mp4_frame
     track->last_pts = pts_for_rescale;
 
     return 0;
+}
+
+int kd_mp4_write_frame(KD_HANDLE mp4_handle, KD_HANDLE track_handle, k_mp4_frame_data_s *frame_data)
+{
+    uint32_t duration_us = frame_data &&
+        (frame_data->codec_id == K_MP4_CODEC_ID_H264 || frame_data->codec_id == K_MP4_CODEC_ID_H265)
+        ? 1000000 / 30 : 0;
+    return kd_mp4_write_frame_timed(mp4_handle, track_handle, frame_data, INT64_MIN, duration_us);
 }
 
 int kd_mp4_get_file_info(KD_HANDLE mp4_handle, k_mp4_file_info_s *file_info)
@@ -1374,16 +1454,52 @@ int kd_mp4_get_frame(KD_HANDLE mp4_handle, k_mp4_frame_data_s *frame_data)
      * unit), rescaled from the stream's own time_base -- 1/track_info.time_scale
      * for video, 1/sample_rate for audio. Use the pts/dts saved before BSF
      * took ownership of the packet. */
-    if (pts != AV_NOPTS_VALUE) {
-        frame_data->time_stamp = (uint64_t)av_rescale_q(pts, st->time_base, av_make_q(1, 1000000));
-    } else if (dts != AV_NOPTS_VALUE) {
-        frame_data->time_stamp = (uint64_t)av_rescale_q(dts, st->time_base, av_make_q(1, 1000000));
-    } else {
-        frame_data->time_stamp = 0;
+    int64_t ts = pts != AV_NOPTS_VALUE ? pts : dts;
+    if (ts != AV_NOPTS_VALUE) {
+        int64_t us = av_rescale_q(ts, st->time_base, av_make_q(1, 1000000));
+        int64_t start = ctx->format_ctx->start_time;
+        if (start == AV_NOPTS_VALUE) start = 0;
+        if (us > start)
+            frame_data->time_stamp = static_cast<uint64_t>(us) - static_cast<uint64_t>(start);
     }
 
     frame_data->codec_id = dt->codec_id;
 
     av_packet_free(&pkt);
+    return 0;
+}
+
+int kd_mp4_seek(KD_HANDLE mp4_handle, uint64_t timestamp_us)
+{
+    if (!mp4_handle) return -1;
+
+    /* Reject muxer handles */
+    Mp4DemuxerCtx *ctx = static_cast<Mp4DemuxerCtx*>(mp4_handle);
+    if (!ctx->format_ctx || ctx->format_ctx->oformat) return -1;
+
+    int64_t start = ctx->format_ctx->start_time;
+    if (start == AV_NOPTS_VALUE) start = 0;
+
+    int64_t target = start;
+    if (timestamp_us > static_cast<uint64_t>(INT64_MAX)) {
+        target = INT64_MAX;
+    } else {
+        int64_t offset = static_cast<int64_t>(timestamp_us);
+        if (start > 0 && offset > INT64_MAX - start)
+            target = INT64_MAX;
+        else
+            target = start + offset;
+    }
+
+    int ret = av_seek_frame(ctx->format_ctx, -1, target, AVSEEK_FLAG_BACKWARD);
+    if (ret < 0) {
+        std::cerr << "[mp4_format] Seek failed: " << ff_error_str(ret) << std::endl;
+        return -1;
+    }
+
+    if (ctx->h264_bsf_ctx) av_bsf_flush(ctx->h264_bsf_ctx);
+    if (ctx->hevc_bsf_ctx) av_bsf_flush(ctx->hevc_bsf_ctx);
+    ctx->eof_reached = false;
+    ctx->frame_buffer.clear();
     return 0;
 }

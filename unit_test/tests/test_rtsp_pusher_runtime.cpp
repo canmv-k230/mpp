@@ -104,3 +104,83 @@ TEST(RtspPusherRuntimeTest, OpenPushAndCloseDeliversFrame) {
         EXPECT_EQ(RTSPPusherImpl::deinit_calls_, 1);
     }
 }
+
+TEST(RtspPusherRuntimeTest, AudioKeepsItsTimestampAndDoesNotGetVideoHeaders) {
+    RTSPPusherImpl::ResetMockState();
+    KdRtspPusher pusher;
+    ASSERT_EQ(pusher.InitWithAudio(MakeInitParam()), 0);
+    const uint8_t header[] = {0xaa, 0xbb};
+    const uint8_t audio[] = {0xff, 0x7f, 0xff};
+    ASSERT_EQ(pusher.PushVideoHeader(header, sizeof(header)), 0);
+    ASSERT_EQ(pusher.Open(), 0);
+    ASSERT_EQ(pusher.PushAudioData(audio, sizeof(audio), 0), 0);
+    ASSERT_TRUE(WaitForPushCalls(1));
+    pusher.Close();
+    std::lock_guard<std::mutex> lock(RTSPPusherImpl::mock_mutex_);
+    const auto &call = RTSPPusherImpl::push_calls_.front();
+    ASSERT_EQ(call.data.size(), sizeof(audio));
+    EXPECT_EQ(std::memcmp(call.data.data(), audio, sizeof(audio)), 0);
+    EXPECT_EQ(call.timestamp, 0ULL);
+}
+
+TEST(RtspPusherRuntimeTest, OpenIsIdempotentAndForwardsHeader) {
+    RTSPPusherImpl::ResetMockState();
+
+    KdRtspPusher pusher;
+    ASSERT_EQ(pusher.Init(MakeInitParam()), 0);
+
+    const uint8_t header[] = {0x00, 0x00, 0x00, 0x01, 0x67};
+    ASSERT_EQ(pusher.PushVideoHeader(header, sizeof(header)), 0);
+    ASSERT_EQ(pusher.Open(), 0);
+    ASSERT_EQ(pusher.Open(), 0);
+
+    const uint8_t payload[] = {0x10, 0x20};
+    ASSERT_EQ(pusher.PushVideoData(payload, sizeof(payload), true, 42), 0);
+    ASSERT_TRUE(WaitForPushCalls(1));
+
+    pusher.Close();
+    pusher.DeInit();
+
+    std::lock_guard<std::mutex> lock(RTSPPusherImpl::mock_mutex_);
+    EXPECT_EQ(RTSPPusherImpl::open_calls_, 1);
+    EXPECT_EQ(RTSPPusherImpl::close_calls_, 1);
+    EXPECT_EQ(RTSPPusherImpl::deinit_calls_, 1);
+    ASSERT_EQ(RTSPPusherImpl::last_sps_pps_.size(), sizeof(header));
+    EXPECT_EQ(std::memcmp(RTSPPusherImpl::last_sps_pps_.data(), header, sizeof(header)), 0);
+}
+
+TEST(RtspPusherRuntimeTest, FailedOpenCanRetryOrCloseCleanly) {
+    RTSPPusherImpl::ResetMockState();
+    {
+        std::lock_guard<std::mutex> lock(RTSPPusherImpl::mock_mutex_);
+        RTSPPusherImpl::open_failures_remaining_ = 2;
+    }
+
+    KdRtspPusher pusher;
+    ASSERT_EQ(pusher.InitWithAudio(MakeInitParam()), 0);
+
+    EXPECT_EQ(pusher.Open(), -1);
+    // Closing after a failed Open must still call backend close() to cancel reconnect.
+    pusher.Close();
+    {
+        std::lock_guard<std::mutex> lock(RTSPPusherImpl::mock_mutex_);
+        EXPECT_EQ(RTSPPusherImpl::open_calls_, 1);
+        EXPECT_EQ(RTSPPusherImpl::close_calls_, 1);
+    }
+
+    // Subsequent failed Open then successful retry Open works cleanly.
+    EXPECT_EQ(pusher.Open(), -1);
+    ASSERT_EQ(pusher.Open(), 0);
+
+    const uint8_t audio[] = {0x55, 0x66};
+    ASSERT_EQ(pusher.PushAudioData(audio, sizeof(audio), 999), 0);
+    ASSERT_TRUE(WaitForPushCalls(1));
+
+    pusher.Close();
+    pusher.DeInit();
+
+    std::lock_guard<std::mutex> lock(RTSPPusherImpl::mock_mutex_);
+    EXPECT_EQ(RTSPPusherImpl::open_calls_, 3);
+    EXPECT_EQ(RTSPPusherImpl::close_calls_, 2);
+    EXPECT_EQ(RTSPPusherImpl::deinit_calls_, 1);
+}

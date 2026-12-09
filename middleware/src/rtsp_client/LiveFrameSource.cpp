@@ -1,4 +1,7 @@
+#include <climits>
+#include <cstdint>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include "LiveFrameSource.h"
 
@@ -18,7 +21,18 @@ LiveFrameSource::LiveFrameSource(UsageEnvironment &env, size_t queue_size) : Fra
     });
 }
 
-void LiveFrameSource::pushData(const uint8_t *data, size_t data_size, uint64_t timestamp) {
+static uint64_t msToUsSafe(uint64_t timestamp_ms) {
+    if (timestamp_ms == 0 || timestamp_ms > std::numeric_limits<uint64_t>::max() / 1000ULL) {
+        return 0;
+    }
+    return timestamp_ms * 1000ULL;
+}
+
+void LiveFrameSource::pushData(const uint8_t *data, size_t data_size, uint64_t timestamp_ms) {
+    pushDataUs(data, data_size, msToUsSafe(timestamp_ms));
+}
+
+void LiveFrameSource::pushDataUs(const uint8_t *data, size_t data_size, uint64_t timestamp_us) {
     if (data == nullptr || data_size == 0) {
         return;
     }
@@ -31,7 +45,7 @@ void LiveFrameSource::pushData(const uint8_t *data, size_t data_size, uint64_t t
     RawData raw_data;
     raw_data.buffer_ = buf;
     raw_data.size_ = data_size;
-    raw_data.timestamp_ = timestamp;
+    raw_data.timestamp_ = timestamp_us;
 
     std::unique_lock<std::mutex> lck(fMutexRaw);
     while (fRawDataQueue.size() >= fQueueSize) {
@@ -40,6 +54,28 @@ void LiveFrameSource::pushData(const uint8_t *data, size_t data_size, uint64_t t
     fRawDataQueue.push_back(raw_data);
     lck.unlock();
     fCondRaw.notify_one();
+}
+
+struct timeval LiveFrameSource::presentationTimeForMs(uint64_t timestamp_ms) {
+    return presentationTimeFor(msToUsSafe(timestamp_ms));
+}
+
+struct timeval LiveFrameSource::presentationTimeFor(uint64_t timestamp_us) {
+    struct timeval ref{0, 0};
+    if (!timestamp_us) {
+        gettimeofday(&ref, NULL);
+        return ref;
+    }
+    if (!fHaveTimestampBase || timestamp_us < fTimestampBaseUs) {
+        gettimeofday(&fWallBase, NULL);
+        fTimestampBaseUs = timestamp_us;
+        fHaveTimestampBase = true;
+    }
+    uint64_t delta_us = timestamp_us - fTimestampBaseUs;
+    uint64_t total_usec = static_cast<uint64_t>(fWallBase.tv_usec) + (delta_us % 1000000ULL);
+    ref.tv_sec = fWallBase.tv_sec + static_cast<time_t>(delta_us / 1000000ULL + total_usec / 1000000ULL);
+    ref.tv_usec = static_cast<suseconds_t>(total_usec % 1000000ULL);
+    return ref;
 }
 
 int LiveFrameSource::getFrame() {
@@ -59,13 +95,7 @@ int LiveFrameSource::getFrame() {
 
     int frameSize = 0;
     if (raw_data.buffer_ && raw_data.size_) {
-        struct timeval ref;
-        if (raw_data.timestamp_) {
-            ref.tv_sec = raw_data.timestamp_ / 1000;
-            ref.tv_usec = (raw_data.timestamp_ % 1000) * 1000;
-        } else {
-            gettimeofday(&ref, NULL);
-        }
+        struct timeval ref = presentationTimeFor(raw_data.timestamp_);
         frameSize = raw_data.size_;
         processFrame(raw_data.buffer_, frameSize, ref);
     }

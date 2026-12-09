@@ -20,6 +20,7 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 
 #include "DelayQueue.hh"
 #include "GroupsockHelper.hh"
+#include <time.h>
 
 static const int MILLION = 1000000;
 
@@ -220,6 +221,12 @@ void DelayQueue::synchronize() {
 ///// _EventTime /////
 
 _EventTime TimeNow() {
+#ifdef CLOCK_MONOTONIC
+  struct timespec tsNow;
+  if (clock_gettime(CLOCK_MONOTONIC, &tsNow) == 0) {
+    return _EventTime(tsNow.tv_sec, tsNow.tv_nsec / 1000);
+  }
+#endif
   struct timeval tvNow;
 
   gettimeofday(&tvNow, NULL);

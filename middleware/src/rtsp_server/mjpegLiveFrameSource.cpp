@@ -66,6 +66,8 @@ void MjpegLiveVideoSource::pushData(const uint8_t *data, size_t data_size, uint6
     raw_data.size_ = data_size;
     raw_data.timestamp_ = timestamp;
     std::unique_lock<std::mutex> lck(fMutexRaw);
+    raw_data.reset_generation_ = fResetGeneration.load(std::memory_order_acquire);
+    raw_data.clock_generation_ = media_clock_ ? media_clock_->Generation() : 0;
     while (fRawDataQueue.size() >= fQueueSize) {
         fRawDataQueue.pop_front();
         fRawDropCount++;
@@ -109,14 +111,46 @@ int MjpegLiveVideoSource::getFrame() {
 
     int frameSize = 0;
     if (raw_data.buffer_ && raw_data.size_) {
-        struct timeval ref = presentationTimeFor(raw_data.timestamp_);
+        if (raw_data.reset_generation_ != 0 &&
+            raw_data.reset_generation_ != fResetGeneration.load(std::memory_order_acquire)) {
+            return 0;
+        }
+        if (media_clock_ && raw_data.clock_generation_ != 0 &&
+            raw_data.clock_generation_ != media_clock_->Generation()) {
+            return 0;
+        }
+        uint64_t clock_gen = 0;
+        struct timeval ref{0, 0};
+        if (!tryPresentationTimeFor(raw_data.timestamp_, raw_data.clock_generation_, &ref, &clock_gen)) {
+            return 0;
+        }
+        if (raw_data.reset_generation_ != 0 &&
+            raw_data.reset_generation_ != fResetGeneration.load(std::memory_order_acquire)) {
+            return 0;
+        }
         frameSize = raw_data.size_;
-        processFrame(raw_data.buffer_, frameSize, ref);
+        processFrame(raw_data.buffer_, frameSize, ref, clock_gen, raw_data.reset_generation_);
     }
     return frameSize;
 }
 
-struct timeval MjpegLiveVideoSource::presentationTimeFor(uint64_t timestamp) {
+void MjpegLiveVideoSource::clearQueuedFrames() {
+    {
+        std::unique_lock<std::mutex> lck(fMutexRaw);
+        fResetGeneration.fetch_add(1, std::memory_order_release);
+        fRawDataQueue.clear();
+    }
+    {
+        std::unique_lock<std::mutex> lck(fMutex);
+        fFramePacketQueue.clear();
+    }
+}
+
+struct timeval MjpegLiveVideoSource::presentationTimeFor(uint64_t timestamp, uint64_t *clock_gen_out) {
+    if (clock_gen_out)
+        *clock_gen_out = 0;
+    if (media_clock_)
+        return media_clock_->PresentationTime(timestamp, clock_gen_out);
     struct timeval now;
     gettimeofday(&now, NULL);
 
@@ -146,17 +180,52 @@ struct timeval MjpegLiveVideoSource::presentationTimeFor(uint64_t timestamp) {
     return addUsToTimeval(fTimestampBaseTime, delta * fTimestampScaleToUs);
 }
 
-void MjpegLiveVideoSource::processFrame(std::shared_ptr<uint8_t> data, size_t size, const struct timeval &ref) {
+bool MjpegLiveVideoSource::tryPresentationTimeFor(uint64_t timestamp, uint64_t expected_clock_gen,
+                                                  struct timeval *out, uint64_t *clock_gen_out) {
+    if (clock_gen_out)
+        *clock_gen_out = 0;
+    if (media_clock_) {
+        struct timeval ref{0, 0};
+        if (expected_clock_gen != 0) {
+            if (!media_clock_->TryPresentationTime(timestamp, expected_clock_gen, &ref, clock_gen_out)) {
+                return false;
+            }
+        } else {
+            ref = media_clock_->PresentationTime(timestamp, clock_gen_out);
+        }
+        if (out)
+            *out = ref;
+        return true;
+    }
+    struct timeval ref = presentationTimeFor(timestamp, clock_gen_out);
+    if (out)
+        *out = ref;
+    return true;
+}
+
+void MjpegLiveVideoSource::processFrame(std::shared_ptr<uint8_t> data, size_t size, const struct timeval &ref,
+                                        uint64_t clock_gen, uint64_t reset_gen) {
+    if (reset_gen != 0 && reset_gen != fResetGeneration.load(std::memory_order_acquire)) {
+        return;
+    }
     if (fParser.parse(const_cast<uint8_t*>(data.get()), size) == 0) {
         unsigned int len = 0;
         const uint8_t *frame_bits = fParser.scandata(len);
         FramePacket packet(data, frame_bits - data.get(), len, ref);
+        packet.clock_generation_ = clock_gen;
+        packet.reset_generation_ = reset_gen;
         queueFramePacket(packet);
     }
 }
 
 void MjpegLiveVideoSource::queueFramePacket(MjpegLiveVideoSource::FramePacket &packet) {
     std::unique_lock<std::mutex> lck(fMutex);
+    if ((packet.reset_generation_ != 0 &&
+         packet.reset_generation_ != fResetGeneration.load(std::memory_order_acquire)) ||
+        (media_clock_ && packet.clock_generation_ != 0 &&
+         packet.clock_generation_ != media_clock_->Generation())) {
+        return;
+    }
     while (fFramePacketQueue.size() >= fQueueSize) {
         fFramePacketQueue.pop_front();
         fPacketDropCount++;
@@ -188,10 +257,18 @@ void MjpegLiveVideoSource::deliverFrame() {
         fFrameSize = 0;
 
         FramePacket packet;
+        const uint64_t cur_gen = media_clock_ ? media_clock_->Generation() : 0;
+        const uint64_t cur_reset_gen = fResetGeneration.load(std::memory_order_acquire);
         std::unique_lock<std::mutex> lck(fMutex);
-        if (!fFramePacketQueue.empty()) {
-            packet = fFramePacketQueue.front();
+        while (!fFramePacketQueue.empty()) {
+            FramePacket candidate = fFramePacketQueue.front();
             fFramePacketQueue.pop_front();
+            if ((cur_gen != 0 && candidate.clock_generation_ != 0 && candidate.clock_generation_ != cur_gen) ||
+                (candidate.reset_generation_ != 0 && candidate.reset_generation_ != cur_reset_gen)) {
+                continue;
+            }
+            packet = candidate;
+            break;
         }
         lck.unlock();
 
