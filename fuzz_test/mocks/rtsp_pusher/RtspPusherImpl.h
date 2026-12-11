@@ -9,6 +9,7 @@
 struct MockRtspPusherCall {
     std::vector<char> data;
     bool key_frame{false};
+    bool audio{false};
     unsigned long long timestamp{0};
 };
 
@@ -33,10 +34,11 @@ class RTSPPusherImpl {
     RTSPPusherImpl() = default;
     ~RTSPPusherImpl() = default;
 
-    int init(const char* url, int, int, int, const char*) {
+    int init(const char* url, int, int, int, const char*, bool with_audio = false) {
         std::lock_guard<std::mutex> lock(mock_mutex_);
         ++init_calls_;
         last_url_ = (url ? url : "");
+        with_audio_ = with_audio;
         return 0;
     }
 
@@ -47,6 +49,18 @@ class RTSPPusherImpl {
             call.data.assign(buf, buf + len);
         }
         call.key_frame = key;
+        call.timestamp = ts;
+        push_calls_.push_back(call);
+        return 0;
+    }
+
+    int pushAudio(char* buf, int len, unsigned long long ts) {
+        std::lock_guard<std::mutex> lock(mock_mutex_);
+        MockRtspPusherCall call;
+        if (buf && len > 0) {
+            call.data.assign(buf, buf + len);
+        }
+        call.audio = true;
         call.timestamp = ts;
         push_calls_.push_back(call);
         return 0;
@@ -74,4 +88,5 @@ class RTSPPusherImpl {
 
   private:
     std::string last_url_;
+    bool with_audio_{false};
 };
