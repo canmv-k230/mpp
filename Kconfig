@@ -827,10 +827,17 @@ menu "MPP Configuration"
             depends on MPP_ENABLE_DSI_LCD
             default n
 
-        config MPP_DSI_ENABLE_LCD_ST7701
+        menuconfig MPP_DSI_ENABLE_LCD_ST7701
             bool "Enable LCD Display Panel Driver ST7701"
             depends on MPP_ENABLE_DSI_LCD
             default n
+
+            if MPP_DSI_ENABLE_LCD_ST7701
+                config MPP_DSI_LCD_ST7701_HIWONDER_V2
+                    bool "Use Hiwonder V2 (new screen) ST7701 480x800 init sequence"
+                    depends on BOARD_K230_CANMV_HIWONDER
+                    default n
+            endif
 
         config MPP_DSI_ENABLE_LCD_ILI9806
             bool "Enable LCD Display Panel Driver ili9806"
