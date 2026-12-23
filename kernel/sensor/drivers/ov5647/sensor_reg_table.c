@@ -1,3 +1,6 @@
+/* Tables leave the sensor in standby (0x0100 = 0x00); sensor_set_stream_impl()
+ * starts it once the capture path is ready. A table that starts the stream
+ * itself can make the other link of a GMSL2 bridge miss its CSI clock entry. */
 
 static const k_sensor_reg ov5647_mipi2lane_1080p_30fps_linear[] = {
     //pixel_rate = 81666700
@@ -190,7 +193,6 @@ static const k_sensor_reg  ov5647_2592x1944_10bpp[] = {
     {0x4800, 0x34}, //0x24},
     {0x3503, 0x07},         //0x0f
     {0x350b, 0x10},         // gain
-    {0x0100, 0x01},
     {REG_NULL, 0x00},
 };
 
@@ -289,7 +291,6 @@ static const k_sensor_reg ov5647_640x480_10bpp[] = {
     {0x3502, 0xa0},
     {0x3503, 0x07},         //0x0f
     {0x350b, 0x10},         // gain
-    {0x0100, 0x01},
     {REG_NULL, 0x00},
 };
 
@@ -386,7 +387,6 @@ static const k_sensor_reg ov5647_640x480_60fps_10bpp[] = {
     {0x3502, 0xa0},
     {0x3503, 0x07},
     {0x350b, 0x10},         // gain
-    {0x0100, 0x01},
     {REG_NULL, 0x00},
 };
 
@@ -584,7 +584,6 @@ static const k_sensor_reg mode_1280x720_60fps[] = {
     {0x3503, 0x07},         //0x03
 	{0x350b, 0x10},
 	{0x3212, 0xa0},
-	{0x0100, 0x01},
     {REG_NULL, 0x00},
 };
 
@@ -684,6 +683,5 @@ static const k_sensor_reg ov5647_1280x960p45_10bpp[] = {
 	{0x3503, 0x07},
 	{0x350b, 0x10},
 	{0x3212, 0xa0},
-	{0x0100, 0x01},
     {REG_NULL, 0x00},
 };

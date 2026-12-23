@@ -1,0 +1,266 @@
+menuconfig MPP_SENSOR_BRIDGE_GMSL2
+    bool "MAX96716A / MAX9296A dual GMSL2 receiver (Rev C)"
+    help
+        Connect any one or two CSI ports to a MAX96716A (tunnel) or
+        MAX9296A (pixel) receiver with MAX96717 or MAX96717F serializers.
+        Uses the first selected CSI port's I2C bus. Lane count and data
+        type come from the sensor mode.
+
+if MPP_SENSOR_BRIDGE_GMSL2
+    config MPP_SENSOR_BRIDGE_GMSL2_LINK_B_FIRST
+        bool "Assign link B to the first selected CSI port"
+        help
+            Assign coax links in order of increasing CSI number.
+            By default the first port uses link A and the second uses B.
+            Enable to reverse the order or to use only link B.
+
+    config MPP_SENSOR_BRIDGE_GMSL2_CROSSED_FFC
+        bool "Swap receiver outputs A and B (crossed FFCs)"
+        help
+            Route link A to output B and link B to output A. This changes
+            the physical video and GPIO routing, not the CSI assignment.
+
+    choice
+        prompt "GMSL2 forward link rate"
+        default MPP_SENSOR_BRIDGE_GMSL2_RATE_AUTO
+        help
+            MAX96716A can negotiate each link separately. MAX9296A uses
+            one rate for both links. MAX96717F requires 3 Gbit/s.
+
+        config MPP_SENSOR_BRIDGE_GMSL2_RATE_AUTO
+            bool "Try 3 Gbit/s, then 6 Gbit/s"
+        config MPP_SENSOR_BRIDGE_GMSL2_RATE_3G
+            bool "3 Gbit/s"
+        config MPP_SENSOR_BRIDGE_GMSL2_RATE_6G
+            bool "6 Gbit/s"
+    endchoice
+
+    config MPP_SENSOR_BRIDGE_GMSL2_LOCK_MS
+        int "Link lock timeout per rate (ms)"
+        range 100 2000
+        default 100
+
+    config MPP_SENSOR_BRIDGE_GMSL2_I2C_WRITE_DELAY_MS
+        int "Remote I2C write delay (ms)"
+        range 0 10
+        default 0
+        help
+            Pause after each successful write to a serializer or remote
+            camera. This is a workaround, not a datasheet requirement: the
+            MAX96717 only resets on power loss, PWDNB or RESET_ALL. A Rev C
+            serializer once reset during fast sensor initialization and 1 ms
+            avoided it; at 0 this driver passed 6 of 6 MAX9296A cold boots
+            with dual preview. If it recurs, check the camera supply.
+            Setting a mode reports a serializer that lost its setup.
+            This also slows runtime writes such as exposure updates.
+            At 0 the driver still waits 10 us after configuration writes.
+
+    choice
+        prompt "CSI-2 output lane rate"
+        default MPP_SENSOR_BRIDGE_GMSL2_TX_1200M
+        help
+            Both receiver outputs use this rate, and VICAP receives
+            bridged ports at the matching K230 PHY band instead of the
+            sensor's. The receiver sends each line at this rate; if a
+            line takes longer than the sensor's line period, frames are
+            lost without an error. A rate at or above the sensor's own
+            lane rate is always enough (IMX335 2-lane 1080p30 runs at
+            1188 Mbit/s and gets no frames at 800). VICAP warns when the
+            sensor's band is faster. At 1500 Mbit/s the driver also turns
+            on the receiver's initial D-PHY deskew for the K230 1500M
+            band.
+
+        config MPP_SENSOR_BRIDGE_GMSL2_TX_800M
+            bool "800 Mbit/s"
+        config MPP_SENSOR_BRIDGE_GMSL2_TX_1200M
+            bool "1200 Mbit/s"
+        config MPP_SENSOR_BRIDGE_GMSL2_TX_1500M
+            bool "1500 Mbit/s"
+    endchoice
+
+    config MPP_SENSOR_BRIDGE_GMSL2_TX_RATE
+        int
+        default 8 if MPP_SENSOR_BRIDGE_GMSL2_TX_800M
+        default 15 if MPP_SENSOR_BRIDGE_GMSL2_TX_1500M
+        default 12
+
+    config MPP_SENSOR_BRIDGE_GMSL2_CONTINUOUS_CLOCK_A
+        bool "Continuous sensor clock on link A (pixel mode)"
+        help
+            Only for the MAX9296A; the MAX96716A ignores it. Turn on for
+            IMX335, IMX290 and GC2093, which keep their CSI clock running.
+            Leave off for OV5647, which stops it between packets. The
+            wrong setting can give no frames.
+
+    config MPP_SENSOR_BRIDGE_GMSL2_CONTINUOUS_CLOCK_B
+        bool "Continuous sensor clock on link B (pixel mode)"
+        help
+            As for link A, for the sensor on link B.
+
+    config MPP_SENSOR_BRIDGE_GMSL2_SOURCE_VC
+        int "Pixel mode source virtual channel"
+        range 0 3
+        default 0
+        help
+            Select one sensor VC per link and map it to VC0 on its output.
+
+    choice
+        prompt "Remote sensor reference clock (MAX96717 MFP4)"
+        default MPP_SENSOR_BRIDGE_GMSL2_CLK_OFF
+        help
+            Only drive MFP4 when the camera is wired for an external
+            clock and there is no other clock source on the same net.
+            Both serializers use the selected frequency.
+
+        config MPP_SENSOR_BRIDGE_GMSL2_CLK_OFF
+            bool "Off (camera has its own clock)"
+        config MPP_SENSOR_BRIDGE_GMSL2_CLK_24M
+            bool "24 MHz"
+        config MPP_SENSOR_BRIDGE_GMSL2_CLK_25M
+            bool "25 MHz (reference bypass)"
+        config MPP_SENSOR_BRIDGE_GMSL2_CLK_27M
+            bool "27 MHz"
+        config MPP_SENSOR_BRIDGE_GMSL2_CLK_37M125
+            bool "37.125 MHz"
+        config MPP_SENSOR_BRIDGE_GMSL2_CLK_19M2
+            bool "19.2 MHz"
+        config MPP_SENSOR_BRIDGE_GMSL2_CLK_13M5
+            bool "13.5 MHz"
+        config MPP_SENSOR_BRIDGE_GMSL2_CLK_74M25
+            bool "74.25 MHz"
+    endchoice
+
+    config MPP_SENSOR_BRIDGE_GMSL2_REFGEN
+        hex
+        default 0x59 if MPP_SENSOR_BRIDGE_GMSL2_CLK_24M
+        default 0x51 if MPP_SENSOR_BRIDGE_GMSL2_CLK_27M
+        default 0x61 if MPP_SENSOR_BRIDGE_GMSL2_CLK_37M125
+        default 0x41 if MPP_SENSOR_BRIDGE_GMSL2_CLK_19M2
+        default 0x49 if MPP_SENSOR_BRIDGE_GMSL2_CLK_13M5
+        default 0x71 if MPP_SENSOR_BRIDGE_GMSL2_CLK_74M25
+        default 0
+
+    choice
+        prompt "Peripheral forwarding (custom wiring only)"
+        default MPP_SENSOR_BRIDGE_GMSL2_FORWARD_OFF
+        help
+            Requires one wired GMSL link, independent boot straps and a
+            custom pinout. Leave disabled on the Rev C camera and receiver.
+            The primary I2C control channel remains available. Power-cycle
+            both endpoints when changing the wiring or forwarding mode.
+
+        config MPP_SENSOR_BRIDGE_GMSL2_FORWARD_OFF
+            bool "Disabled"
+        config MPP_SENSOR_BRIDGE_GMSL2_FORWARD_UART
+            bool "UART1 pass-through"
+            help
+                Receiver RX/TX on MFP0/1, serializer RX/TX on MFP7/8.
+                Replaces the receiver LOCK output and remote frame sync.
+        config MPP_SENSOR_BRIDGE_GMSL2_FORWARD_SPI
+            bool "SPI (host controller, remote peripheral, mode 0)"
+            help
+                Requires receiver RO/BNE signals in addition to SPI data
+                and clock. The host must implement the GMSL SPI protocol.
+                Serializer MFP0 becomes SCLK, not camera reset. Provide
+                independent camera reset and leave host CAM_IO0 disconnected.
+    endchoice
+
+    menu "GMSL2 I2C addresses (7-bit)"
+        config MPP_SENSOR_BRIDGE_GMSL2_MAX96716A_ADDR
+            hex "MAX96716A receiver"
+            range 0x08 0x77
+            default 0x28
+        config MPP_SENSOR_BRIDGE_GMSL2_MAX9296A_ADDR
+            hex "MAX9296A receiver"
+            range 0x08 0x77
+            default 0x48
+        config MPP_SENSOR_BRIDGE_GMSL2_SER_ADDR
+            hex "MAX96717 / MAX96717F power-on address"
+            range 0x08 0x76
+            default 0x40
+            help
+                Reserve this address and the next one for links A and B.
+        config MPP_SENSOR_BRIDGE_GMSL2_ALIAS_ADDR
+            hex "First remote device alias in pixel mode"
+            range 0x08 0x74
+            default 0x32
+            help
+                Reserve four consecutive addresses on the host bus, two
+                per link (for example a sensor and its focus motor). Do
+                not overlap the receiver, serializers, other host devices
+                or any camera device: the aliases reach both cameras.
+    endmenu
+
+    menu "GMSL2 board wiring"
+        config MPP_SENSOR_BRIDGE_GMSL2_STP
+            bool "Shielded twisted-pair (STP) cable"
+            help
+                Leave off for single-ended coax cables (Rev C boards).
+                Programs CTRL1 CXTP_A/B before link reset so a MAX96716A
+                with a low CFG1 strap still uses coax drive.
+        config MPP_SENSOR_BRIDGE_GMSL2_RX_LANE_MAP_A
+            hex "Receiver output A lane map (MIPI_PHY3)"
+            range 0x00 0xff
+            default 0xe4
+            help
+                Logical lane for each physical PHY lane, two bits per lane.
+                0x4e is straight through; 0xe4 swaps D0/D1 with D2/D3 for
+                the Rev C receiver.
+        config MPP_SENSOR_BRIDGE_GMSL2_RX_LANE_MAP_B
+            hex "Receiver output B lane map (MIPI_PHY4)"
+            range 0x00 0xff
+            default 0xe4
+            help
+                Logical lane for each physical PHY lane, two bits per lane.
+                0xe4 is straight through (also the Rev C receiver).
+        config MPP_SENSOR_BRIDGE_GMSL2_RX_POLARITY_A
+            hex "Receiver output A lane polarity (MIPI_PHY5)"
+            range 0x00 0x3f
+            default 0x3f
+            help
+                One bit per inverted pair (bits 5:0). The Rev C receiver
+                inverts every pair on both FFCs.
+        config MPP_SENSOR_BRIDGE_GMSL2_RX_POLARITY_B
+            hex "Receiver output B lane polarity (MIPI_PHY6)"
+            range 0x00 0x3f
+            default 0x3f
+        config MPP_SENSOR_BRIDGE_GMSL2_SER_LANE_MAP
+            hex "Serializer CSI-2 input lane map"
+            range 0x00 0xff
+            default 0x4e
+            help
+                Bits 7:4 go to the PHY1 map (MIPI_RX2), bits 3:0 to
+                the PHY2 map (MIPI_RX3). 0x4e is the Rev C camera.
+        config MPP_SENSOR_BRIDGE_GMSL2_SER_LANE_POLARITY
+            hex "Serializer CSI-2 input lane polarity"
+            range 0x00 0x1f
+            default 0x1f
+            help
+                Bit 0 inverts the clock, bits 1-4 data lanes 0-3. The
+                Rev C camera inverts every pair.
+        config MPP_SENSOR_BRIDGE_GMSL2_CAMERA_RESET_MFP
+            int "Serializer MFP driving the camera reset (-1: none)"
+            depends on !MPP_SENSOR_BRIDGE_GMSL2_FORWARD_SPI
+            range -1 8
+            default 0
+            help
+                MFP0 on the Rev C camera (MFP9/10 are main I2C). In pixel
+                mode the serializer pulses it; in tunnel mode it follows
+                the host CAM_IO0. Not available with SPI forwarding.
+        config MPP_SENSOR_BRIDGE_GMSL2_CAM_IO_MFP_A
+            int "MAX96716A MFP carrying CAM_IO0 of output A"
+            range 0 10
+            default 7
+            help
+                Receiver pin wired to the host camera reset of the FFC on
+                output A. MFP7 on J1 of the Rev C receiver. MFP2/3 (CFG0/1)
+                are output-only and cannot be used.
+        config MPP_SENSOR_BRIDGE_GMSL2_CAM_IO_MFP_B
+            int "MAX96716A MFP carrying CAM_IO0 of output B"
+            range 0 10
+            default 6
+            help
+                MFP6 on J3 of the Rev C receiver. MFP2/3 (CFG0/1) are
+                output-only and cannot be used.
+    endmenu
+endif

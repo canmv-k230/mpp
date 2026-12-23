@@ -1,0 +1,9 @@
+menuconfig MPP_ENABLE_SENSOR_AF
+    bool "Enable AutoFocus"
+    default n
+
+if MPP_ENABLE_SENSOR_AF
+    config MPP_ENABLE_SENSOR_AF_DRV_DW9714P
+        bool "Enable Driver DW9714P"
+        default n
+endif

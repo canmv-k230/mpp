@@ -1,0 +1,331 @@
+menuconfig MPP_ENABLE_SENSOR_GC2093
+    bool "Enable GC2093"
+
+    if MPP_ENABLE_SENSOR_GC2093
+        config MPP_SENSOR_GC2093_ON_CSI0_USE_CHIP_CLK
+            bool "GC2093 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+        config MPP_SENSOR_GC2093_ON_CSI1_USE_CHIP_CLK
+            bool "GC2093 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+        config MPP_SENSOR_GC2093_ON_CSI2_USE_CHIP_CLK
+            bool "GC2093 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_OV5647
+    bool "Enable OV5647"
+
+    if MPP_ENABLE_SENSOR_OV5647
+        config MPP_SENSOR_OV5647_ON_CSI0_USE_CHIP_CLK
+            bool "OV5647 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+        config MPP_SENSOR_OV5647_ON_CSI1_USE_CHIP_CLK
+            bool "OV5647 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+        config MPP_SENSOR_OV5647_ON_CSI2_USE_CHIP_CLK
+            bool "OV5647 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_IMX335
+    bool "Enable IMX335"
+
+    if MPP_ENABLE_SENSOR_IMX335
+
+        config MPP_SENSOR_IMX335_ENABLE_4LANE_CONFIGURE
+            bool "IMX335 Enable 4LANE Configure"
+            default y
+            depends on MPP_CSI0_LINK_MODE_4LANE
+            help
+              Add CSI0 4-lane 2592x1944 modes. Enabled by default when
+              CSI0 link mode is 4LANE.
+              Existing .config that explicitly set this to n stays n after
+              upgrade; run make olddefconfig and confirm if needed.
+
+        config MPP_SENSOR_IMX335_ON_CSI0_USE_CHIP_CLK
+            bool "IMX335 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+        config MPP_SENSOR_IMX335_ON_CSI1_USE_CHIP_CLK
+            bool "IMX335 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_SENSOR_IMX335_ON_CSI2_USE_CHIP_CLK
+            bool "IMX335 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_IMX415
+    bool "Enable IMX415"
+    default n
+    depends on MPP_ENABLE_CSI_DEV_0 || MPP_ENABLE_CSI_DEV_1 || MPP_ENABLE_CSI_DEV_2
+    help
+      IMX415 2-lane 3840x2160 modes on each enabled CSI.
+      The 4-lane 3840x2160@30 mode is CSI0 only.
+
+    if MPP_ENABLE_SENSOR_IMX415
+
+        config MPP_SENSOR_IMX415_ENABLE_4LANE_CONFIGURE
+            bool "IMX415 Enable 4LANE Configure"
+            default y
+            depends on MPP_CSI0_LINK_MODE_4LANE
+            help
+              CSI0 4-lane 3840x2160@30fps.
+              Existing .config that explicitly set this to n stays n after
+              upgrade; run make olddefconfig and confirm if needed.
+
+        config MPP_SENSOR_IMX415_ON_CSI0_USE_CHIP_CLK
+            bool "IMX415 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+            help
+              Waveshare IMX415-98 has an on-module 37.125 MHz crystal;
+              leave this disabled unless the board has no sensor crystal.
+
+        config MPP_SENSOR_IMX415_ON_CSI1_USE_CHIP_CLK
+            bool "IMX415 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+            help
+              Same as the CSI0 option. The module crystal is used unless
+              this board has no sensor crystal.
+
+        config MPP_SENSOR_IMX415_ON_CSI2_USE_CHIP_CLK
+            bool "IMX415 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+            help
+              Same as the CSI0 option. The module crystal is used unless
+              this board has no sensor crystal.
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_SC132GS
+    bool "Enable SC132GS"
+    default n
+
+    if MPP_ENABLE_SENSOR_SC132GS
+
+        config MPP_ENABLE_SENSOR_SC132GS_ON_CSI0_USE_CHIP_CLK
+            bool "SC132GS On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+
+        config MPP_ENABLE_SENSOR_SC132GS_ON_CSI1_USE_CHIP_CLK
+            bool "SC132GS On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_ENABLE_SENSOR_SC132GS_ON_CSI2_USE_CHIP_CLK
+            bool "SC132GS On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_OV9732
+    bool "Enable OV9732"
+    default n
+    depends on BOARD_K230_EVB || BOARD_K230D_EVB
+    help
+      OV9732 1280x720@30fps RAW10, 1-lane MIPI. Used on the
+      structured-light camera. Chip MCLK is 16MHz (PLL0/4/25)
+      and selects the 16MHz register table. Shown when
+      BOARD_K230_EVB or BOARD_K230D_EVB is selected.
+
+    if MPP_ENABLE_SENSOR_OV9732
+
+        config MPP_ENABLE_SENSOR_OV9732_ON_CSI0_USE_CHIP_CLK
+            bool "OV9732 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+            help
+              Uses the 16MHz register table and chip MCLK2
+              (PLL0/4/25), matching the previous OV9732 driver.
+              Select CSI0 MCLK1 or MCLK3 to use that clock instead.
+
+        config MPP_ENABLE_SENSOR_OV9732_ON_CSI1_USE_CHIP_CLK
+            bool "OV9732 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_ENABLE_SENSOR_OV9732_ON_CSI2_USE_CHIP_CLK
+            bool "OV9732 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_OV9286
+    bool "Enable OV9286"
+    default n
+    depends on BOARD_K230_EVB || BOARD_K230D_EVB
+    help
+      OV9286 1280x720 RAW10, 2-lane MIPI, mono. Used as the
+      speckle camera on the structured-light module. Chip MCLK
+      is 25MHz (PLL0/4/16). Shown when BOARD_K230_EVB or
+      BOARD_K230D_EVB is selected.
+
+    if MPP_ENABLE_SENSOR_OV9286
+
+        config MPP_ENABLE_SENSOR_OV9286_ON_CSI0_USE_CHIP_CLK
+            bool "OV9286 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+            help
+              Uses the 25MHz register table. If CSI0 MCLK num is
+              still "external clock", the driver outputs chip MCLK1.
+              Select CSI0 MCLK2 or MCLK3 to use that clock instead.
+
+        config MPP_ENABLE_SENSOR_OV9286_ON_CSI1_USE_CHIP_CLK
+            bool "OV9286 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_ENABLE_SENSOR_OV9286_ON_CSI2_USE_CHIP_CLK
+            bool "OV9286 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_IMX290
+    bool "Enable IMX290"
+    default n
+
+    if MPP_ENABLE_SENSOR_IMX290
+
+        config MPP_SENSOR_IMX290_ON_CSI0_USE_CHIP_CLK
+            bool "IMX290 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+
+        config MPP_SENSOR_IMX290_ON_CSI1_USE_CHIP_CLK
+            bool "IMX290 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_SENSOR_IMX290_ON_CSI2_USE_CHIP_CLK
+            bool "IMX290 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_SC130GS
+    bool "Enable SC130GS"
+    default n
+
+    if MPP_ENABLE_SENSOR_SC130GS
+
+        config MPP_ENABLE_SENSOR_SC130GS_ON_CSI0_USE_CHIP_CLK
+            bool "SC130GS On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+
+        config MPP_ENABLE_SENSOR_SC130GS_ON_CSI1_USE_CHIP_CLK
+            bool "SC130GS On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_ENABLE_SENSOR_SC130GS_ON_CSI2_USE_CHIP_CLK
+            bool "SC130GS On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_XS9950
+    bool "Enable XS9950"
+    default n
+
+    if MPP_ENABLE_SENSOR_XS9950
+
+        config MPP_ENABLE_SENSOR_XS9950_ON_CSI0_USE_CHIP_CLK
+            bool "XS9950 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+
+        config MPP_ENABLE_SENSOR_XS9950_ON_CSI1_USE_CHIP_CLK
+            bool "XS9950 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_ENABLE_SENSOR_XS9950_ON_CSI2_USE_CHIP_CLK
+            bool "XS9950 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_IMX675
+    bool "Enable IMX675"
+    default n
+
+    if MPP_ENABLE_SENSOR_IMX675
+        config MPP_SENSOR_IMX675_ON_CSI0_USE_CHIP_CLK
+            bool "IMX675 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+        config MPP_SENSOR_IMX675_ON_CSI1_USE_CHIP_CLK
+            bool "IMX675 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+        config MPP_SENSOR_IMX675_ON_CSI2_USE_CHIP_CLK
+            bool "IMX675 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_BF3238
+    bool "Enable BF3238"
+    default n
+
+    if MPP_ENABLE_SENSOR_BF3238
+
+        config MPP_ENABLE_SENSOR_BF3238_ON_CSI0_USE_CHIP_CLK
+            bool "BF3238 On CSI0 Use CHIP MCLK"
+            depends on MPP_ENABLE_CSI_DEV_0
+
+        config MPP_ENABLE_SENSOR_BF3238_ON_CSI1_USE_CHIP_CLK
+            bool "BF3238 On CSI1 Use CHIP MCLK"
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_ENABLE_SENSOR_BF3238_ON_CSI2_USE_CHIP_CLK
+            bool "BF3238 On CSI2 Use CHIP MCLK"
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif
+
+menuconfig MPP_ENABLE_SENSOR_OV13850
+    bool "Enable OV13850"
+    default n
+
+    if MPP_ENABLE_SENSOR_OV13850
+
+        config MPP_SENSOR_OV13850_ENABLE_4LANE_CONFIGURE
+            bool "OV13850 Enable 4LANE Configure"
+            default y
+            depends on MPP_CSI0_LINK_MODE_4LANE
+            help
+              Add CSI0 4-lane modes. Enabled by default when CSI0
+              link mode is 4LANE.
+              Existing .config that explicitly set this to n stays n after
+              upgrade; run make olddefconfig and confirm if needed.
+
+        config MPP_SENSOR_OV13850_ON_CSI0_USE_CHIP_CLK
+            bool "OV13850 On CSI0 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_0
+
+        config MPP_SENSOR_OV13850_ON_CSI1_USE_CHIP_CLK
+            bool "OV13850 On CSI1 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_1
+
+        config MPP_SENSOR_OV13850_ON_CSI2_USE_CHIP_CLK
+            bool "OV13850 On CSI2 Use CHIP MCLK"
+            default n
+            depends on MPP_ENABLE_CSI_DEV_2
+    endif

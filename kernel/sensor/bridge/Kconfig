@@ -1,0 +1,13 @@
+menuconfig MPP_ENABLE_SENSOR_BRIDGE
+    bool "Sensor bridges"
+    depends on MPP_ENABLE_CSI_DEV_0 || MPP_ENABLE_CSI_DEV_1 || MPP_ENABLE_CSI_DEV_2
+    help
+        Enable bridge drivers, then select "Use sensor bridge" in the
+        CSI menu for each connected port. If no bridge answers, the
+        port probes sensors directly. A bridge that answers keeps its
+        ports even if a link fails to come up; those ports then have
+        no sensor.
+
+if MPP_ENABLE_SENSOR_BRIDGE
+    source "$(SDK_RTSMART_SRC_DIR)/mpp/kernel/sensor/bridge/gmsl2/Kconfig"
+endif

@@ -7,27 +7,16 @@ BUILD	:= $(SDK_RTSMART_BUILD_DIR)/mpp/kernel/$(DIR)
 # Direct target path for the library
 LIB		:= $(MPP_KERNEL_LIB_INSTALL_PATH)/lib$(DIR).a
 
-src-y := src/sensor_comm.c src/sensor_dev.c src/ircut/ircut_ctrl.c src/autofocus/sensor_autofocus.c
+src-y := sensor_comm.c sensor_dev.c
 
-src-$(CONFIG_MPP_ENABLE_SENSOR_GC2093) += src/gc2093/gc2093.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_OV5647) += src/ov5647/ov5647.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_IMX335) += src/imx335/imx335.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_IMX415) += src/imx415/imx415.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_IMX290) += src/imx290/imx290.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_SC132GS) += src/sc132gs/sc132gs.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_OV9732) += src/ov9732/ov9732.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_OV9286) += src/ov9286/ov9286.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_SC130GS) += src/sc130gs/sc130gs.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_XS9950) += src/xs9950/xs9950.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_BF3238) += src/bf3238/bf3238.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_OV13850) += src/ov13850/ov13850.c
-src-$(CONFIG_MPP_ENABLE_SENSOR_IMX675) += src/imx675/imx675.c
-
-src-$(CONFIG_MPP_ENABLE_SENSOR_AF_DRV_DW9714P) += src/autofocus/af_dw9714p.c
+include autofocus/Makefile
+include bridge/Makefile
+include drivers/Makefile
+include ircut/Makefile
 
 # Source and Object Handling
 C_SRCS          := $(src-y)
-CXX_SRCS        := $(wildcard src/*.cpp)
+CXX_SRCS        := $(wildcard *.cpp)
 
 C_OBJS          := $(patsubst %.c, $(BUILD)/%.o, $(C_SRCS))
 CXX_OBJS        := $(patsubst %.cpp, $(BUILD)/%.o, $(CXX_SRCS))
@@ -44,7 +33,7 @@ C_CXX_FLAGS     += -Iinclude -I. -Wall -Wextra -ffunction-sections -fdata-sectio
 C_CXX_FLAGS     += -Wno-multichar -Wno-unused-result -Wno-unused-variable -Wno-format
 C_CXX_FLAGS     += $(LIB_CFLAGS) $(MPP_KERNEL_CFLAGS)
 
-C_CXX_FLAGS		+= -Isrc
+C_CXX_FLAGS		+= -Ibridge
 
 CFLAGS          := $(C_CXX_FLAGS) -std=gnu99
 CXX_FLAGS       := $(C_CXX_FLAGS) -std=c++20 -Wno-register 
@@ -56,7 +45,6 @@ CXX_FLAGS       := $(C_CXX_FLAGS) -std=c++20 -Wno-register
 # 'all' now ensures the library is built directly into the target and headers are synced
 all: $(LIB)
 	@$(ECHO) [BUILD] mpp kernel $(DIR) done.
-
 
 # Rule to archive the library directly into the target folder
 $(LIB): $(OBJS) | $(MPP_KERNEL_LIB_INSTALL_PATH)

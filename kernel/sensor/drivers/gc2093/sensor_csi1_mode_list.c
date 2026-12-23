@@ -225,6 +225,38 @@ static k_sensor_ae_info sensor_csi1_ae_info[] = {
         .cur_fps = 90,
 #endif
     },
+    /* 4: 960P 90fps, gc2093_mipi2lane_960p_90fps_mclk_24m_linear */
+    {
+        .frame_length = 1048,
+        .cur_frame_length = 1048,
+        .one_line_exp_time = 0.000010597,
+        .gain_accuracy = 1024,
+        .min_gain = 1,
+        .max_gain = 18,
+        .int_time_delay_frame = 2,
+        .gain_delay_frame = 2,
+        .color_type = SENSOR_COLOR,
+        .integration_time_increment = 0.000010597,
+        .gain_increment = GC2093_MIN_GAIN_STEP,
+        .max_integraion_line = 1048 - 1,
+        .min_integraion_line = 1,
+        .max_integraion_time = 0.000010597 * (1048 - 1),
+        .min_integraion_time = 0.000010597 * 1,
+        .cur_integration_time = 0.0,
+        .cur_again = 1.0,
+        .cur_dgain = 1.0,
+        .a_gain = {
+            .min = 1.0,
+            .max = 63.984375,
+            .step = (1.0f/64.0f),
+        },
+        .d_gain = {
+            .min = 1.0,
+            .max = 63.984375,
+            .step = (1.0f/1024.0f),
+        },
+        .cur_fps = 90,
+    },
 };
 
 
@@ -362,12 +394,8 @@ static const k_sensor_mode sensor_csi1_mode_list[] = {
             {K_FALSE},
             {K_FALSE},
         },
-        // .reg_list = gc2093_mipi2lane_960p_90fps_mclk_24m_linear,
-        // .sensor_ae_info = &sensor_csi1_ae_info[2],
-
-        // now, we just support one gc2093
-        .reg_list = gc2093_mipi2lane_960p_90fps_linear,
-        .sensor_ae_info = &sensor_csi1_ae_info[2],
+        .reg_list = gc2093_mipi2lane_960p_90fps_mclk_24m_linear,
+        .sensor_ae_info = &sensor_csi1_ae_info[4],
 #endif
     },
     {

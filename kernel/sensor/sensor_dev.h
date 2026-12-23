@@ -112,6 +112,7 @@ typedef struct {
 
 struct k_sensor_probe_cfg {
     int csi_num;
+    bool use_bridge;
     const char *i2c_name;
     k_s32 pwd_gpio;
     k_s32 reset_gpio;
@@ -152,9 +153,11 @@ struct sensor_driver_dev {
 
     k_sensor_ircut_caps ircut;      /* filled from CSI board config after probe */
     k_ircut_mode ircut_mode;        /* last mode applied by sensor_ircut_set */
+    const struct sensor_bridge_driver *bridge;
 };
 
-extern struct sensor_driver_dev g_sensor_drv[3];
+#define SENSOR_CSI_COUNT 3
+extern struct sensor_driver_dev g_sensor_drv[SENSOR_CSI_COUNT];
 
 k_s32 sensor_set_mclk(const k_sensor_mclk_setting *setting);
 k_s32 sensor_put_mclk(const k_sensor_mclk_setting *setting);

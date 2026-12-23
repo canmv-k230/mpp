@@ -85,3 +85,25 @@ The EDID test builds the production parser and checks preferred and fallback
 modes, pixel clock and sink limits, and invalid checksums. The porch test
 checks the timing helper and fixed panel descriptors. These tests need only
 published connector sources and headers; they do not validate HDMI hardware.
+
+## Sensor bridge tests
+
+Run with Python 3 and a host C compiler with AddressSanitizer and
+UndefinedBehaviorSanitizer:
+
+```sh
+python3 -B unit_test/sensor/test_gmsl2_bridge.py
+```
+
+The script builds `unit_test/sensor/gmsl2/gmsl2_test.c` once per bridge
+configuration (link order, automatic rate, no camera reset, UART and SPI
+forwarding, CAM_IO0 pins, remote write delay). The test compiles the production `kernel/sensor/bridge`
+sources unmodified against the stubs in `unit_test/sensor/gmsl2/stubs`,
+with a mocked MAX9296A or MAX96716A receiver, two MAX96717 serializers and
+an RT-Thread I2C bus (modeling RT-Thread's recursive bus mutex). It checks
+register values against the Rev C defaults, preserved reserved bits,
+register write order around the output DPLL reset, link selection, lock and
+retry handling, serializer address reassignment, two-slot I2C address
+translation, receiver CAM_IO0 pin setup and its order after the serializer,
+settle delays, serializer loss and the mode bandwidth limit.
+It does not validate GMSL2, I2C or CSI-2 signals on hardware.

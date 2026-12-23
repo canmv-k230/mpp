@@ -531,6 +531,9 @@ typedef struct {
     k_u8 csi_id;
     k_u8 mipi_lanes;
     k_u8 data_type;
+    /* k_vicap_mipi_phy_freq the K230 receives at when a sensor bridge
+     * drives the CSI-2 link; 0 uses the sensor's own band. */
+    k_u8 phy_freq;
 } k_sensor_mipi_info;
 
 /**

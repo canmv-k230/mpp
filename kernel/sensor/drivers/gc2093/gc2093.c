@@ -39,6 +39,11 @@
 #define GC2093_CHIP_ID                  (0x2093)
 #define GC2093_REG_ID                   (0x03f0)
 
+/* Mode setup leaves the sensor idle until the capture path is ready. */
+#define GC2093_REG_STREAM               (0x003e)
+#define GC2093_STREAM_ON                (0x91)
+#define GC2093_STANDBY                  (0x00)
+
 /* Exposure control */
 #define GC2093_REG_EXP_SHORT_TIME_H     (0x0001)
 #define GC2093_REG_EXP_SHORT_TIME_L     (0x0002)
@@ -427,12 +432,8 @@ static k_s32 sensor_set_stream_impl(void *ctx, k_s32 enable)
 
     pr_info("%s enter, enable(%d) %s\n", __func__, enable, dev->sensor_name);
 
-    if (enable) {
-        // ret = sensor_reg_write(&dev->i2c_info, 0x0100, 0x01);
-    } else {
-        // ret = sensor_reg_write(&dev->i2c_info, 0x0100, 0x00);
-        sensor_reg_write(&dev->i2c_info, 0x03fe, 0xf0);
-    }
+    ret = sensor_reg_write(&dev->i2c_info, GC2093_REG_STREAM,
+                           enable ? GC2093_STREAM_ON : GC2093_STANDBY);
     pr_info("%s exit, ret(%d)\n", __func__, ret);
 
     return ret;

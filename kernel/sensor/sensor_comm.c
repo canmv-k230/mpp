@@ -27,6 +27,10 @@
 #include "sensor_dev.h"
 #include "k_sensor_ioctl.h"
 #include "k_sensor_comm.h"
+#include "k_autoconf_comm.h"
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+#include "sensor_bridge.h"
+#endif
 
 k_s32 sensor_set_mclk(const k_sensor_mclk_setting *setting)
 {
@@ -312,6 +316,10 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
 
 			ret = dev->sensor_func.sensor_power(dev, power_on);
             if (!power_on) {
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+                /* The caller may not have stopped the stream first. */
+                (void)sensor_bridge_set_stream(dev, false);
+#endif
                 dev->power_flag = K_FALSE;
                 dev->init_flag = K_FALSE;
                 dev->mode_init_flag = K_FALSE;
@@ -340,6 +348,11 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
             }
 
             dev->mode_init_flag = K_FALSE;
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+            ret = sensor_bridge_set_mode(dev, sensor_mode.sensor_type);
+            if (ret)
+                return ret;
+#endif
 			ret = dev->sensor_func.sensor_init(dev, sensor_mode);
             if (!ret) {
                 dev->mode_init_flag = K_TRUE;
@@ -421,6 +434,10 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
                 rt_kprintf("%s (%s)sensor_get_mode err\n", __func__, dev->sensor_name);
                 return -1;
             }
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+            if (dev->bridge)
+                mode.mipi_info.phy_freq = dev->bridge->phy_freq;
+#endif
 
             if (sizeof(k_sensor_mode) != lwp_put_to_user(args, &mode, sizeof(k_sensor_mode))){
                 rt_kprintf("%s:%d lwp_put_to_user err\n", __func__, __LINE__);
@@ -442,6 +459,15 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
                 rt_kprintf("%s (%s)sensor_set_mode is null\n", __func__, dev->sensor_name);
 				return -1;
 			}
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+            /* A failed bridge change can leave it partly reprogrammed, so
+             * the next S_INIT must not skip it as already initialized. */
+            if (dev->bridge)
+                dev->mode_init_flag = K_FALSE;
+            ret = sensor_bridge_set_mode(dev, mode.sensor_type);
+            if (ret)
+                return ret;
+#endif
 			ret = dev->sensor_func.sensor_set_mode(dev, mode);
             if (ret) {
                 rt_kprintf("%s (%s)sensor_set_mode err\n", __func__, dev->sensor_name);
@@ -529,7 +555,22 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
                 return -1;
             }
 
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+            if (enable) {
+                ret = sensor_bridge_set_stream(dev, true);
+                if (ret)
+                    return ret;
+            }
+#endif
 			ret = dev->sensor_func.sensor_set_stream(dev, enable);
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+            /* Also after a failed start or stop. */
+            if (!enable || ret) {
+                k_s32 bridge_ret = sensor_bridge_set_stream(dev, false);
+                if (!ret)
+                    ret = bridge_ret;
+            }
+#endif
             if (ret) {
                 rt_kprintf("%s (%s)sensor_set_stream err\n", __func__, dev->sensor_name);
                 return -1;

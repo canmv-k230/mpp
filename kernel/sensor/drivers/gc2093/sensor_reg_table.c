@@ -1,4 +1,9 @@
-
+/* Linear tables write 0x0215 = 0x16, not the vendor 0x10, so that the CSI
+ * clock keeps running between packets. Behind a MAX96717F serializer, 0x10
+ * gave MIPI sync errors and lost video lock. 0x14 streamed through a
+ * MAX96716A, but a MAX9296A passed no frames above 30 fps. 0x16 also streams
+ * from a directly connected sensor (CSI2, 01Studio board). The register is
+ * undocumented; the meaning of bits 1 and 2 comes from these tests. */
 static const k_sensor_reg gc2093_mipi2lane_1080p_15fps_hdr[] = {
     {0x03fe, 0xf0},
     {0x03fe, 0x00},
@@ -117,7 +122,7 @@ static const k_sensor_reg gc2093_mipi2lane_1080p_15fps_hdr[] = {
     {0x001a, 0x9c},
     {0x005a, 0x00},
     {0x005b, 0x49},
-    {0x003e, 0x91},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     {REG_NULL, 0x00},
 };
 
@@ -239,7 +244,7 @@ static const k_sensor_reg gc2093_mipi2lane_1080p_30fps_hdr[] = {
     {0x001a, 0x9c},
     {0x005a, 0x00},
     {0x005b, 0x49},
-    {0x003e, 0x91},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     {REG_NULL, 0x00},
 };
 
@@ -391,8 +396,8 @@ static const k_sensor_reg gc2093_mipi2lane_1080p_30fps_linear[] = {
     {0x0203, 0xb6},
     {0x0212, 0x80},
     {0x0213, 0x07},
-    {0x0215, 0x10},
-    {0x003e, 0x91},
+    {0x0215, 0x16},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     { REG_NULL, 0x00 }
 };
 
@@ -551,8 +556,8 @@ static const k_sensor_reg gc2093_mipi2lane_1080p_60fps_linear[] = {
     {0x0203, 0xb6},
     {0x0212, 0x80},
     {0x0213, 0x07},
-    {0x0215, 0x10},
-    {0x003e, 0x91},
+    {0x0215, 0x16},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     {REG_NULL, 0x00},
 };
 
@@ -711,8 +716,8 @@ static const k_sensor_reg gc2093_mipi2lane_960p_90fps_linear[] = {
     {0x0203, 0xb6},
     {0x0212, 0x80},
     {0x0213, 0x07},
-    {0x0215, 0x10},
-    {0x003e, 0x91},
+    {0x0215, 0x16},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     {REG_NULL, 0x00},
 };
 
@@ -871,8 +876,8 @@ static const k_sensor_reg gc2093_mipi2lane_720p_90fps_linear[] = {
     {0x0203, 0xb6},
     {0x0212, 0x80},
     {0x0213, 0x07},
-    {0x0215, 0x10},
-    {0x003e, 0x91},
+    {0x0215, 0x16},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     {REG_NULL, 0x00},
 };
 
@@ -914,8 +919,8 @@ static const k_sensor_reg gc2093_mipi2lane_1080p_30fps_mclk_24m_linear[] = {
     {0x0010, 0x8c},
     {0x0013, 0x15},
     {0x0019, 0x0c},
-    {0x0041, 0x05},	// frame length = 0x04c2 = 1218
-    {0x0042, 0x00},
+    {0x0041, 0x04},	// frame length = 0x04c2 = 1218
+    {0x0042, 0xc2},
     {0x0053, 0x60},
     {0x008d, 0x92},
     {0x0090, 0x00},
@@ -1024,8 +1029,8 @@ static const k_sensor_reg gc2093_mipi2lane_1080p_30fps_mclk_24m_linear[] = {
     {0x0203, 0xb6},
     {0x0212, 0x80},
     {0x0213, 0x07},
-    {0x0215, 0x10},
-    {0x003e, 0x91},
+    {0x0215, 0x16},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     { REG_NULL, 0x00 }
 };
 
@@ -1189,13 +1194,16 @@ static const k_sensor_reg gc2093_mipi2lane_1080p_60fps_mclk_24m_linear[] = {
     {0x0203, 0xb6},
     {0x0212, 0x80},
     {0x0213, 0x07},
-    {0x0215, 0x10},
-    {0x003e, 0x91},
+    {0x0215, 0x16},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     {REG_NULL, 0x00},
 };
 
 static const k_sensor_reg gc2093_mipi2lane_960p_90fps_mclk_24m_linear[] = {
-    //MCLK = 24MHz, PCLK = 120MHz = 2628 x 1074 x 85.03/2
+    /* MCLK = 24 MHz, PCLK = 124 MHz = 2628 x 1048 x 90.05 / 2.
+     * The PLL is the chip-clock table's (0x03f6 0x0b, 0x03f8 0x7c), which
+     * at 24 MHz gives 124 MHz and 992 Mbit/s per lane. The old setting
+     * (refmp_div 5, 0x03f8 0xc4) gave 117.6 MHz, so 83.3 fps. */
     /****system****/
     {0x03fe, 0xf0},
     {0x03fe, 0x00},
@@ -1203,9 +1211,9 @@ static const k_sensor_reg gc2093_mipi2lane_960p_90fps_mclk_24m_linear[] = {
     {0x03f3, 0x00},
     {0x03f4, 0x36},
     {0x03f5, 0xc0},
-    {0x03f6, 0x0d},	//refmp_div = 5
+    {0x03f6, 0x0b},
     {0x03f7, 0x01},
-    {0x03f8, 0xc4},	//0xc9= 196(200)
+    {0x03f8, 0x7c},
     {0x03f9, 0x40},
     {0x03fc, 0x8e},
     /****CISCTL & ANALOG****/
@@ -1223,8 +1231,8 @@ static const k_sensor_reg gc2093_mipi2lane_960p_90fps_mclk_24m_linear[] = {
     {0x0004, 0x64},
     {0x0005, 0x02},	//line length = 0x291 = 657 x 4 = 2628
     {0x0006, 0x91},
-    {0x0007, 0x00},	//VBlank = 17
-    {0x0008, 0x5a},
+    {0x0007, 0x00},	//VBlank = 64
+    {0x0008, 0x40},
     {0x0009, 0x00},	//y start = 0x3e = 62
     {0x000a, 0x3e},
     {0x000b, 0x02},	//x start = 0x144 = 324
@@ -1235,8 +1243,8 @@ static const k_sensor_reg gc2093_mipi2lane_960p_90fps_mclk_24m_linear[] = {
     {0x0010, 0x08},
     {0x0013, 0x15},
     {0x0019, 0x0c},
-    {0x0041, 0x04},	// frame length = 0x042b = 1074
-    {0x0042, 0x32},
+    {0x0041, 0x04},	// frame length = 0x0418 = 1048 = 964 + 64 + 20
+    {0x0042, 0x18},
     {0x0053, 0x60},
     {0x008d, 0x92},
     {0x0090, 0x00},
@@ -1349,8 +1357,8 @@ static const k_sensor_reg gc2093_mipi2lane_960p_90fps_mclk_24m_linear[] = {
     {0x0203, 0xb6},
     {0x0212, 0x80},
     {0x0213, 0x07},
-    {0x0215, 0x10},
-    {0x003e, 0x91},
+    {0x0215, 0x16},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     {REG_NULL, 0x00},
 };
 
@@ -1509,7 +1517,7 @@ static const k_sensor_reg gc2093_mipi2lane_720p_90fps_mclk_24m_linear[] = {
     {0x0203, 0xb6},
     {0x0212, 0x80},
     {0x0213, 0x07},
-    {0x0215, 0x10},
-    {0x003e, 0x91},
+    {0x0215, 0x16},
+    {GC2093_REG_STREAM, GC2093_STANDBY},
     {REG_NULL, 0x00},
 };

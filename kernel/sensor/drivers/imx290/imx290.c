@@ -138,6 +138,13 @@ static k_s32 sensor_power_impl(void *ctx, k_s32 on)
 {
     struct sensor_driver_dev *dev = ctx;
     _sensor_power_state_set(dev, on, 100);
+    /* Without a host reset pin (MAX9296A bridge) the sensor keeps its
+     * registers across a host reboot, and then the init table alone gives
+     * no frames. Not done while probing: other sensors share 0x1a. */
+    if (on && dev->reset_gpio < 0) {
+        sensor_reg_write(&dev->i2c_info, IMX290_REG_SOFTWARE_RESET, 0x01);
+        rt_thread_mdelay(10);
+    }
     dev->init_flag = on;
     return 0;
 }

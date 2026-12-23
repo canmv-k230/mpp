@@ -35,8 +35,11 @@
 #include "k_sensor_comm.h"
 
 #include "k_autoconf_comm.h"
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+#include "sensor_bridge.h"
+#endif
 
-struct sensor_driver_dev g_sensor_drv[3];
+struct sensor_driver_dev g_sensor_drv[SENSOR_CSI_COUNT];
 
 static sensor_probe_impl sensor_probes[] = {
 #ifdef CONFIG_MPP_ENABLE_SENSOR_GC2093
@@ -214,6 +217,9 @@ k_s32 sensor_device_init(void) {
 #ifdef CONFIG_MPP_ENABLE_CSI_DEV_0
       {
           .csi_num = 0,
+#ifdef CONFIG_MPP_CSI_DEV0_USE_BRIDGE
+          .use_bridge = true,
+#endif
           .i2c_name = CONFIG_MPP_CSI_DEV0_I2C_DEV,
           .pwd_gpio = CONFIG_MPP_CSI_DEV0_POWER,
           .reset_gpio = CONFIG_MPP_CSI_DEV0_RESET,
@@ -229,6 +235,9 @@ k_s32 sensor_device_init(void) {
 #ifdef CONFIG_MPP_ENABLE_CSI_DEV_1
       {
           .csi_num = 1,
+#ifdef CONFIG_MPP_CSI_DEV1_USE_BRIDGE
+          .use_bridge = true,
+#endif
           .i2c_name = CONFIG_MPP_CSI_DEV1_I2C_DEV,
           .pwd_gpio = CONFIG_MPP_CSI_DEV1_POWER,
           .reset_gpio = CONFIG_MPP_CSI_DEV1_RESET,
@@ -244,6 +253,9 @@ k_s32 sensor_device_init(void) {
 #ifdef CONFIG_MPP_ENABLE_CSI_DEV_2
       {
           .csi_num = 2,
+#ifdef CONFIG_MPP_CSI_DEV2_USE_BRIDGE
+          .use_bridge = true,
+#endif
           .i2c_name = CONFIG_MPP_CSI_DEV2_I2C_DEV,
           .pwd_gpio = CONFIG_MPP_CSI_DEV2_POWER,
           .reset_gpio = CONFIG_MPP_CSI_DEV2_RESET,
@@ -262,18 +274,35 @@ k_s32 sensor_device_init(void) {
 
   memset(&g_sensor_drv[0], 0, sizeof(g_sensor_drv));
 
-  if (0x00 == (sizeof(probe_cfg) / sizeof(probe_cfg[0]))) {
+  const size_t count = sizeof(probe_cfg) / sizeof(probe_cfg[0]);
+  if (!count) {
     rt_kprintf("not enable any CSI device.\n");
     return 0;
   }
 
-  for (size_t i = 0; i < (sizeof(probe_cfg) / sizeof(probe_cfg[0])); i++) {
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+  struct sensor_bridge_route routes[SENSOR_CSI_COUNT];
+  sensor_bridge_prepare(probe_cfg, count, sensor_probes, routes);
+#endif
+
+  for (size_t i = 0; i < count; i++) {
     struct k_sensor_probe_cfg *cfg = &probe_cfg[i];
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+    if (routes[i].status)
+        continue;
+#endif
 
     struct sensor_driver_dev *dev = &g_sensor_drv[cfg->csi_num];
 
-    for(int j = 0; sensor_probes[j]; j++) {
-        if(0x00 == sensor_probes[j](cfg, dev)) {
+    for (int j = 0; sensor_probes[j]; j++) {
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+        if (!sensor_bridge_allows(routes[i].driver, sensor_probes[j]))
+            continue;
+#endif
+        if (sensor_probes[j](cfg, dev) == 0) {
+#ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
+            dev->bridge = routes[i].driver;
+#endif
             sensor_drv_dev_init(dev);
             sensor_apply_ircut(dev, cfg);
             rt_kprintf("find sensor(%s) on csi%d\n", dev->sensor_name, cfg->csi_num);
