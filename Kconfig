@@ -827,7 +827,7 @@ menu "MPP Configuration"
             depends on MPP_ENABLE_DSI_LCD
             default n
 
-        menuconfig MPP_DSI_ENABLE_LCD_ST7701
+        config MPP_DSI_ENABLE_LCD_ST7701
             bool "Enable LCD Display Panel Driver ST7701"
             depends on MPP_ENABLE_DSI_LCD
             default n
