@@ -299,6 +299,7 @@ k_s32 sensor_device_init(void) {
         if (!sensor_bridge_allows(routes[i].driver, sensor_probes[j]))
             continue;
 #endif
+        dev->again_hw_max = 0;      /* do not keep it from a driver that failed to probe */
         if (sensor_probes[j](cfg, dev) == 0) {
 #ifdef CONFIG_MPP_ENABLE_SENSOR_BRIDGE
             dev->bridge = routes[i].driver;

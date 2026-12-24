@@ -286,6 +286,71 @@ k_s32 sensor_get_gain_range_common(void *ctx, k_sensor_gain_info *range)
     return ret;
 }
 
+/*
+ * Gain and exposure values come from user space as floats, and the drivers
+ * convert them to integer register values. Clamp them to the current mode's
+ * AE limits first, so NaN, inf, negative or huge values never reach a
+ * float-to-integer conversion (undefined behaviour) or the sensor registers.
+ * Out-of-range values are clamped rather than rejected, so an AE overshoot
+ * does not fail the ioctl.
+ */
+static float sensor_clampf(float v, float lo, float hi)
+{
+    if (!(v >= lo))     /* also catches NaN */
+        return lo;
+    if (v > hi)
+        return hi;
+    return v;
+}
+
+/* The drivers divide by one_line_exp_time and scale by the gain limits; both
+ * are zero until a sensor mode has been set, so the set ioctls need one. */
+static k_bool sensor_ae_limits_valid(const struct sensor_driver_dev *dev)
+{
+    const k_sensor_ae_info *ae = &dev->current_sensor_mode.ae_info;
+
+    if (ae->one_line_exp_time > 0.0f && ae->max_gain > 0.0f && ae->max_gain >= ae->min_gain)
+        return K_TRUE;
+
+    rt_kprintf("%s (%s) no sensor mode set, gain/exposure rejected\n", __func__, dev->sensor_name);
+    return K_FALSE;
+}
+
+/* Gain: the specific a_gain/d_gain limits if the driver fills them in, else
+ * the total min_gain/max_gain (the same limits the ISP AE uses). */
+static void sensor_sanitize_gain(const k_sensor_ae_info *ae, const k_sensor_gain_info *gi,
+                                 float gain[4])
+{
+    float lo = ae->min_gain, hi = ae->max_gain;
+
+    if (gi && gi->max > 0.0f && gi->max >= gi->min) {
+        lo = gi->min;
+        hi = gi->max;
+    }
+    if (!(lo >= 0.0f))
+        lo = 0.0f;
+
+    for (int i = 0; i < 4; i++)
+        gain[i] = sensor_clampf(gain[i], lo, hi);
+}
+
+/* Integration time: [0, longest exposure any frame of the mode allows];
+ * the drivers clamp to their exact line limits afterwards. */
+static void sensor_sanitize_time(const k_sensor_ae_info *ae, float time[4])
+{
+    float hi = ae->max_integraion_time;
+
+    if (ae->max_long_integraion_time > hi)
+        hi = ae->max_long_integraion_time;
+    if (ae->max_vs_integraion_time > hi)
+        hi = ae->max_vs_integraion_time;
+    if (!(hi > 0.0f) || hi > ae->one_line_exp_time * 65535.0f)
+        hi = ae->one_line_exp_time * 65535.0f;      /* keep the line count within k_u16 */
+
+    for (int i = 0; i < 4; i++)
+        time[i] = sensor_clampf(time[i], 0.0f, hi);
+}
+
 k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
 {
 	k_s32 ret = -1;
@@ -609,6 +674,15 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
                 return -1;
             }
 
+            if (!sensor_ae_limits_valid(dev))
+                return -1;
+            /* a_gain.max is often an AE limit chosen for low noise. Manual gain may
+             * go up to what the sensor register holds. */
+            k_sensor_gain_info range = dev->current_sensor_mode.ae_info.a_gain;
+            if (range.max > 0.0f && dev->again_hw_max > range.max)
+                range.max = dev->again_hw_max;
+            sensor_sanitize_gain(&dev->current_sensor_mode.ae_info, &range, gain.gain);
+
             if (dev->sensor_func.sensor_set_again == NULL) {
                 rt_kprintf("%s (%s)sensor_set_again is null\n", __func__, dev->sensor_name);
                 return -1;
@@ -652,6 +726,11 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
                 rt_kprintf("%s:%d lwp_get_from_user err\n", __func__, __LINE__);
                 return -1;
             }
+
+            if (!sensor_ae_limits_valid(dev))
+                return -1;
+            sensor_sanitize_gain(&dev->current_sensor_mode.ae_info,
+                                 &dev->current_sensor_mode.ae_info.d_gain, gain.gain);
 
             if (dev->sensor_func.sensor_set_dgain == NULL) {
                 rt_kprintf("%s (%s)sensor_get_dgain is null\n", __func__, dev->sensor_name);
@@ -698,6 +777,10 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
                 return -1;
             }
 
+            if (!sensor_ae_limits_valid(dev))
+                return -1;
+            sensor_sanitize_time(&dev->current_sensor_mode.ae_info, time.intg_time);
+
             if (dev->sensor_func.sensor_set_intg_time == NULL) {
                 rt_kprintf("%s (%s)sensor_set_intg_time is null\n", __func__, dev->sensor_name);
                 return -1;
@@ -742,6 +825,11 @@ k_s32 sensor_priv_ioctl(struct sensor_driver_dev *dev, k_u32 cmd, void *args)
                 rt_kprintf("%s:%d lwp_get_from_user err\n", __func__, __LINE__);
                 return -1;
             }
+
+            if (!sensor_ae_limits_valid(dev))
+                return -1;
+            sensor_sanitize_gain(&dev->current_sensor_mode.ae_info, NULL, exp_parm.gain);
+            sensor_sanitize_time(&dev->current_sensor_mode.ae_info, exp_parm.exp_time);
 
             if (dev->sensor_func.sensor_set_exp_parm == NULL) {
                 rt_kprintf("%s (%s)sensor_set_exp_parm is null\n", __func__, dev->sensor_name);

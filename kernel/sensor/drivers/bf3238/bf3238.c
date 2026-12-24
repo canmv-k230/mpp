@@ -770,6 +770,7 @@ k_s32 sensor_bf3238_probe(struct k_sensor_probe_cfg *cfg, struct sensor_driver_d
     /* update dev */
     dev->pwd_gpio = cfg->pwd_gpio;
     dev->reset_gpio = cfg->reset_gpio;
+    dev->again_hw_max = 17.0f;     /* 8-bit gain register, 1/15 steps */
 
     if(NULL == (dev->i2c_info.i2c_bus = rt_i2c_bus_device_find(cfg->i2c_name))) {
         rt_kprintf("Can't find %s\n", cfg->i2c_name);

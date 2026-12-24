@@ -553,6 +553,7 @@ k_s32 sensor_imx290_probe(struct k_sensor_probe_cfg *cfg, struct sensor_driver_d
 
     dev->pwd_gpio = cfg->pwd_gpio;
     dev->reset_gpio = cfg->reset_gpio;
+    dev->again_hw_max = 3981.0f;   /* 72 dB, gain register 0xF0 */
 
     if (NULL == (dev->i2c_info.i2c_bus = rt_i2c_bus_device_find(cfg->i2c_name))) {
         rt_kprintf("Can't find %s\n", cfg->i2c_name);

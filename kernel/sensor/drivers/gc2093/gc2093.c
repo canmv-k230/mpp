@@ -490,7 +490,8 @@ static k_u16 regValTable[25][7] = {
     {0xbd,0x3d,0x02,0x12,0x2d,0x08,0x44},
 };
 
-static k_u32 gainLevelTable[26] = {
+/* gainLevelTable[i] is the lowest again (gain * 64) that uses regValTable[i] */
+static const k_u32 gainLevelTable[25] = {
 	64,
 	76,
 	91,
@@ -516,72 +517,72 @@ static k_u32 gainLevelTable[26] = {
 	3239,
 	3959,
 	4686,
-	0xffffffff,
 };
+
+_Static_assert(sizeof(gainLevelTable) / sizeof(gainLevelTable[0]) ==
+               sizeof(regValTable) / sizeof(regValTable[0]),
+               "gc2093: gainLevelTable and regValTable must have the same number of rows");
+
+/* analogue gain range of every gc2093 mode (ae_info.a_gain in the mode lists) */
+#define GC2093_AGAIN_MIN    (1.0f)
+#define GC2093_AGAIN_MAX    (63.984375f)
+
+static k_s32 gc2093_write_again(struct sensor_driver_dev *dev, k_sensor_mode *mode, float gain)
+{
+    const k_u32 rows = sizeof(regValTable) / sizeof(regValTable[0]);
+    k_u32 again, dgain, i;
+    k_s32 ret;
+
+    /* clamp before converting: NaN, < 1.0 and huge values are never converted */
+    if (!(gain >= GC2093_AGAIN_MIN))
+        gain = GC2093_AGAIN_MIN;
+    if (gain > GC2093_AGAIN_MAX)
+        gain = GC2093_AGAIN_MAX;
+    again = (k_u32)(gain * 64 + 0.5f);              /* 64 .. 4095 */
+
+    if (mode->sensor_again == again)
+        return 0;
+
+    /* largest i with gainLevelTable[i] <= again; i stays in [0, rows - 1] */
+    for (i = rows - 1; i > 0 && again < gainLevelTable[i]; i--)
+        ;
+
+    dgain = (again << 6) / gainLevelTable[i];       /* >= 64, i.e. >= 1.0x */
+
+    ret  = sensor_reg_write(&dev->i2c_info, 0x00b3, regValTable[i][0]);
+    ret |= sensor_reg_write(&dev->i2c_info, 0x00b8, regValTable[i][1]);
+    ret |= sensor_reg_write(&dev->i2c_info, 0x00b9, regValTable[i][2]);
+    ret |= sensor_reg_write(&dev->i2c_info, 0x0155, regValTable[i][3]);
+    ret |= sensor_reg_write(&dev->i2c_info, 0x031d, 0x2d);
+    ret |= sensor_reg_write(&dev->i2c_info, 0x00c2, regValTable[i][4]);
+    ret |= sensor_reg_write(&dev->i2c_info, 0x00cf, regValTable[i][5]);
+    ret |= sensor_reg_write(&dev->i2c_info, 0x00d9, regValTable[i][6]);
+    ret |= sensor_reg_write(&dev->i2c_info, 0x031d, 0x28);
+
+    ret |= sensor_reg_write(&dev->i2c_info, 0x00b1, (dgain >> 6));
+    ret |= sensor_reg_write(&dev->i2c_info, 0x00b2, ((dgain & 0x3f) << 2));
+
+    /* After a failed write the sensor may hold a mix of old and new registers, so
+     * forget the value (0 is never valid): any next request writes them all. */
+    mode->sensor_again = (ret == 0) ? again : 0;
+
+    return ret;
+}
 
 static k_s32 sensor_set_again_impl(void *ctx, k_sensor_gain gain)
 {
     k_s32 ret = 0;
-    k_u32 again, dgain, total;
-    k_u8 i;
 
     struct sensor_driver_dev *dev = ctx;
     k_sensor_mode *current_mode = &dev->current_sensor_mode;
 
     pr_info("%s enter, %s\n", __func__, dev->sensor_name);
 
-    if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
-		again = (k_u16)(gain.gain[SENSOR_LINEAR_PARAS] * 64 + 0.5);
-		if(current_mode->sensor_again !=again)
-        {
-        	total = sizeof(gainLevelTable) / sizeof(k_u32);
-			for (i = 0; i < total; i++)
-			{
-				if ((gainLevelTable[i] <= again) && (again < gainLevelTable[i + 1]))
-				break;
-			}
-			dgain = (again <<6) / gainLevelTable[i];
-			ret = sensor_reg_write(&dev->i2c_info, 0x00b3,regValTable[i][0]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00b8,regValTable[i][1]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00b9,regValTable[i][2]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x0155,regValTable[i][3]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x031d,0x2d);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00c2,regValTable[i][4]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00cf,regValTable[i][5]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00d9,regValTable[i][6]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x031d,0x28);
-
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00b1,(dgain>>6));
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00b2,((dgain&0x3f)<<2));
-			current_mode->sensor_again = again;
-		}
-		current_mode->ae_info.cur_again = (float)current_mode->sensor_again/64.0f;
-    } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
-        again = (k_u16)(gain.gain[SENSOR_LINEAR_PARAS] * 64 + 0.5);
-		if(current_mode->sensor_again !=again)
-        {
-        	total = sizeof(gainLevelTable) / sizeof(k_u32);
-			for (i = 0; i < total; i++)
-			{
-				if ((gainLevelTable[i] <= again) && (again < gainLevelTable[i + 1]))
-				break;
-			}
-			dgain = (again <<6) / gainLevelTable[i];
-			ret = sensor_reg_write(&dev->i2c_info, 0x00b3,regValTable[i][0]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00b8,regValTable[i][1]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00b9,regValTable[i][2]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x0155,regValTable[i][3]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x031d,0x2d);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00c2,regValTable[i][4]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00cf,regValTable[i][5]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00d9,regValTable[i][6]);
-			ret |= sensor_reg_write(&dev->i2c_info, 0x031d,0x28);
-
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00b1,(dgain>>6));
-			ret |= sensor_reg_write(&dev->i2c_info, 0x00b2,((dgain&0x3f)<<2));
-			current_mode->sensor_again = again;
-		}
-		current_mode->ae_info.cur_again = (float)current_mode->sensor_again/64.0f;
+    if (current_mode->hdr_mode == SENSOR_MODE_LINEAR ||
+        current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
+        ret = gc2093_write_again(dev, current_mode, gain.gain[SENSOR_LINEAR_PARAS]);
+        if (ret == 0)
+            current_mode->ae_info.cur_again = (float)current_mode->sensor_again/64.0f;
     } else {
         pr_err("%s, unsupport exposure frame.\n", __func__);
         return -1;
@@ -666,6 +667,21 @@ static k_s32 sensor_get_intg_time_impl(void *ctx, k_sensor_intg_time *time)
     return ret;
 }
 
+/* exposure time -> lines in [1, max_integraion_line], clamped before the float-to-int conversion */
+static k_u16 gc2093_time_to_line(const k_sensor_ae_info *ae, float t)
+{
+    float lines;
+
+    if (!(ae->one_line_exp_time > 0.0f))
+        return 1;
+    lines = t / ae->one_line_exp_time;
+    if (!(lines >= 1.0f))           /* also catches NaN */
+        return 1;
+    if (lines > (float)ae->max_integraion_line)
+        return ae->max_integraion_line;
+    return (k_u16)lines;
+}
+
 static k_s32 sensor_set_intg_time_impl(void *ctx, k_sensor_intg_time time)
 {
     k_s32 ret = 0;
@@ -682,25 +698,24 @@ static k_s32 sensor_set_intg_time_impl(void *ctx, k_sensor_intg_time time)
     if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         integraion_time = time.intg_time[SENSOR_LINEAR_PARAS];
 
-        exp_line = integraion_time / current_mode->ae_info.one_line_exp_time;
-        exp_line = MIN(current_mode->ae_info.max_integraion_line, MAX(1, exp_line));
+        exp_line = gc2093_time_to_line(&current_mode->ae_info, integraion_time);
         if (current_mode->et_line != exp_line)
         {
             ret |= sensor_reg_write(&dev->i2c_info, GC2093_REG_EXP_TIME_H, (exp_line >> 8) & 0x3f);
             ret |= sensor_reg_write(&dev->i2c_info, GC2093_REG_EXP_TIME_L, (exp_line ) & 0xff);
-            current_mode->et_line = exp_line;
-	    }
-	    current_mode->ae_info.cur_integration_time = (float)current_mode->et_line * current_mode->ae_info.one_line_exp_time;
+            /* 0 is never a valid line count: after a failed write any next request writes again */
+            current_mode->et_line = (ret == 0) ? exp_line : 0;
+        }
+        if (ret == 0)
+            current_mode->ae_info.cur_integration_time = (float)exp_line * current_mode->ae_info.one_line_exp_time;
     } else if (current_mode->hdr_mode == SENSOR_MODE_HDR_STITCH) {
         integraion_time = time.intg_time[SENSOR_DUAL_EXP_L_PARAS];
-        exp_line = integraion_time / current_mode->ae_info.one_line_exp_time;
-        exp_line = MIN(current_mode->ae_info.max_integraion_line, MAX(1, exp_line));
+        exp_line = gc2093_time_to_line(&current_mode->ae_info, integraion_time);
 
         current_mode->ae_info.cur_integration_time = (float)exp_line * current_mode->ae_info.one_line_exp_time;
 
         integraion_time = time.intg_time[SENSOR_DUAL_EXP_S_PARAS];
-        exp_line = integraion_time / current_mode->ae_info.one_line_exp_time;
-        exp_line = MIN(current_mode->ae_info.max_integraion_line, MAX(1, exp_line));
+        exp_line = gc2093_time_to_line(&current_mode->ae_info, integraion_time);
 
         current_mode->ae_info.cur_vs_integration_time = (float)exp_line * current_mode->ae_info.one_line_exp_time;
     } else {

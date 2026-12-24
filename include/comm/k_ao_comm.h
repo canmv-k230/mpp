@@ -54,6 +54,7 @@ typedef struct
 
 
 #define K_ERR_AO_NOTREADY          K_DEF_ERR(K_ID_AO, K_ERR_LEVEL_ERROR, K_ERR_NOTREADY)
+#define K_ERR_AO_NULL_PTR          K_DEF_ERR(K_ID_AO, K_ERR_LEVEL_ERROR, K_ERR_NULL_PTR)
 
 
 

@@ -110,17 +110,7 @@ static int af_dw9714p_get_position(void* ctx, k_sensor_focus_pos* pos)
     if (!pos) {
         return -RT_ERROR;
     }
-    k_sensor_af_dev* af = dev->af_dev;
-
-    uintptr_t state = (uintptr_t)af->priv;
-    uint16_t  valid = (state >> 16) & 0x1;
-    uint16_t  last  = state & 0xFFFF;
-
-    if (!valid) {
-        last = 0;
-    }
-
-    pos->pos = last;
+    pos->pos = dev->af_state.valid ? dev->af_state.pos : 0;
     return 0;
 }
 
@@ -131,7 +121,6 @@ static int af_dw9714p_set_position(void* ctx, k_sensor_focus_pos* pos)
     if (!dev || !dev->i2c_info.i2c_bus || !pos) {
         return -RT_ERROR;
     }
-    k_sensor_af_dev* af = dev->af_dev;
 
     uint16_t           current_pos;
     k_sensor_focus_pos current_focus_pos;
@@ -152,19 +141,20 @@ static int af_dw9714p_set_position(void* ctx, k_sensor_focus_pos* pos)
             current_pos += sign * STEP_SIZE;
             ret = af_dw9714p_set_position_step(ctx, current_pos);
             if (ret != 0) {
-                goto update_state;
+                return ret;
             }
+            /* a later step may fail: keep where the lens really is */
+            dev->af_state.pos   = current_pos;
+            dev->af_state.valid = K_TRUE;
             rt_thread_mdelay(1);
         }
     }
 
     // Final direct move to the target position
     ret = af_dw9714p_set_position_step(ctx, target);
-
-update_state:
     if (ret == 0) {
-        uintptr_t state = ((uintptr_t)1 << 16) | target;
-        af->priv        = (void*)state;
+        dev->af_state.pos   = target;
+        dev->af_state.valid = K_TRUE;
     }
 
     return ret;
@@ -194,10 +184,7 @@ static int af_dw9714p_power(void* ctx, int on_off)
         return -RT_ERROR;
     }
 
-    k_sensor_af_dev* af       = dev->af_dev;
-    uintptr_t        state    = (uintptr_t)af->priv;
-    uint16_t         last_pos = state & 0xFFFF;
-    int              ret      = 0;
+    int ret = 0;
 
     if (on_off) {
         // 1. Protection OFF
@@ -235,9 +222,11 @@ static int af_dw9714p_power(void* ctx, int on_off)
 
 power_fail:
     if (ret == 0) {
-        /* Update private state: keep position but set valid flag based on power state */
-        uintptr_t new_state = ((uintptr_t)on_off << 16) | last_pos;
-        af->priv            = (void*)new_state;
+        /* power down writes code 0, so the lens starts from its rest position next time */
+        if (!on_off) {
+            dev->af_state.pos = 0;
+        }
+        dev->af_state.valid = on_off ? K_TRUE : K_FALSE;
     }
 
     return ret;
@@ -254,5 +243,4 @@ const k_sensor_af_dev af_dev_dw9714p = {
     .get_position   = af_dw9714p_get_position,
     .get_capability = af_dw9714p_get_capability,
     .power          = af_dw9714p_power,
-    .priv           = NULL,
 };

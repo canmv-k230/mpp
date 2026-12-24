@@ -656,7 +656,7 @@ static k_s32 sensor_set_again_impl(void* ctx, k_sensor_gain gain)
 
     pr_info("%s enter, %s\n", __func__, dev->sensor_name);
 
-    /* we limited the again max to 4.0, because the bigger again make the image too much noise */
+    /* AE keeps the gain at or below a_gain.max (4.0) to limit noise; manual gain may go higher */
 
     if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         float target_gain = gain.gain[SENSOR_LINEAR_PARAS];
@@ -779,6 +779,22 @@ static k_s32 sensor_get_intg_time_impl(void *ctx, k_sensor_intg_time *time)
     return ret;
 }
 
+/* exposure time -> lines, clamped to [0, 0xffff] before the float-to-int conversion;
+ * the callers then clamp to the mode's line limits as before */
+static k_u16 imx335_time_to_line(float t, float line_time)
+{
+    float lines;
+
+    if (!(line_time > 0.0f))
+        return 0;
+    lines = t / line_time;
+    if (!(lines >= 0.0f))           /* also catches NaN */
+        return 0;
+    if (lines > 65535.0f)
+        return 0xffff;
+    return (k_u16)lines;
+}
+
 static k_s32 sensor_set_intg_time_impl(void *ctx, k_sensor_intg_time time)
 {
     k_s32 ret = 0;
@@ -794,7 +810,7 @@ static k_s32 sensor_set_intg_time_impl(void *ctx, k_sensor_intg_time time)
 
 if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
     integraion_time = time.intg_time[SENSOR_LINEAR_PARAS];
-    exp_line = integraion_time / current_mode->ae_info.one_line_exp_time;
+    exp_line = imx335_time_to_line(integraion_time, current_mode->ae_info.one_line_exp_time);
     exp_line = MIN(current_mode->ae_info.max_integraion_line, MAX(current_mode->ae_info.min_integraion_line, exp_line));
     if (current_mode->et_line != exp_line) {
         k_u16 SHR0 = IMX335_VMAX_LINEAR - exp_line;
@@ -809,7 +825,7 @@ if (current_mode->hdr_mode == SENSOR_MODE_LINEAR) {
         k_u16 exp_vs_line = 0;
 
         integraion_time = time.intg_time[SENSOR_DUAL_EXP_L_PARAS];
-        exp_line = integraion_time / current_mode->ae_info.one_line_exp_time;
+        exp_line = imx335_time_to_line(integraion_time, current_mode->ae_info.one_line_exp_time);
         exp_line = MIN(current_mode->ae_info.max_long_integraion_line,
                        MAX(current_mode->ae_info.min_long_integraion_line, exp_line));
 
@@ -1083,6 +1099,7 @@ k_s32 sensor_imx335_probe(struct k_sensor_probe_cfg *cfg, struct sensor_driver_d
     /* update dev */
     dev->pwd_gpio = cfg->pwd_gpio;
     dev->reset_gpio = cfg->reset_gpio;
+    dev->again_hw_max = 3981.0f;   /* 72 dB, gain register 0xF0 */
 
     if(NULL == (dev->i2c_info.i2c_bus = rt_i2c_bus_device_find(cfg->i2c_name))) {
         rt_kprintf("Can't find %s\n", cfg->i2c_name);

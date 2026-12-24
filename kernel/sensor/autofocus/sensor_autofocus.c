@@ -85,7 +85,6 @@ static const k_sensor_af_dev af_dev_dummpy = {
     .get_position   = af_dummpy_get_position,
     .get_capability = af_dummpy_get_capability,
     .power          = af_dummpy_power,
-    .priv           = NULL,
 };
 ///////////////////////////////////////////////////////////////////////////////
 // AutoFocus APIs /////////////////////////////////////////////////////////////
@@ -100,13 +99,16 @@ static const k_sensor_af_dev* af_devs[] = {
 
 k_s32 sensor_autofocus_dev_probe(struct sensor_driver_dev* dev)
 {
-    k_sensor_af_dev* af_dev = NULL;
+    const k_sensor_af_dev* af_dev = NULL;
 
     for (size_t i = 0; i < sizeof(af_devs) / sizeof(af_devs[0]); i++) {
-        af_dev = (k_sensor_af_dev*)af_devs[i];
+        af_dev = af_devs[i];
 
         if (af_dev && af_dev->probe) {
             dev->af_dev = af_dev;
+            /* fresh per-device state for each candidate driver */
+            dev->af_state.pos   = 0;
+            dev->af_state.valid = K_FALSE;
 
             if (0x00 == af_dev->probe(dev)) {
                 if (af_dev->drv_name) {
@@ -116,6 +118,8 @@ k_s32 sensor_autofocus_dev_probe(struct sensor_driver_dev* dev)
             }
 
             dev->af_dev = NULL;
+            dev->af_state.pos   = 0;
+            dev->af_state.valid = K_FALSE;
         }
     }
 
